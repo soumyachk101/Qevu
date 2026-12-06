@@ -3,6 +3,8 @@
 //! [POS]: Selects the storage mode before accessing any conversation or run.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
+use crate::projects::Projects;
+use qevu_retrieval::VerifiedCitation;
 use qevu_storage::{Error, Result as StoreResult, Role, RunState, Store, Uuid, MAX_PAGE};
 use serde::Serialize;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -41,11 +43,14 @@ pub(crate) struct ConversationRow {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryRow {
     ordinal: i64,
     role: &'static str,
     content: String,
     state: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    citations: Vec<VerifiedCitation>,
 }
 
 #[tauri::command(async)]
@@ -78,6 +83,7 @@ pub(crate) fn chat_list(
 #[tauri::command(async)]
 pub(crate) fn chat_history(
     state: State<'_, Conversations>,
+    projects: State<'_, Projects>,
     temporary: bool,
     conversation_id: String,
     after_ordinal: i64,
@@ -87,12 +93,26 @@ pub(crate) fn chat_history(
         .store(temporary)
         .and_then(|store| {
             store.require_conversation(id)?;
-            store.history(id, after_ordinal, MAX_PAGE)
+            let messages = store.history(id, after_ordinal, MAX_PAGE)?;
+            messages
+                .into_iter()
+                .map(|m| {
+                    let citations = if !temporary && m.role == Role::Assistant {
+                        projects
+                            .index
+                            .message_citations(&store, m.id)
+                            .map_err(|_| Error::Storage)?
+                    } else {
+                        Vec::new()
+                    };
+                    Ok((m, citations))
+                })
+                .collect::<StoreResult<Vec<_>>>()
         })
         .map_err(|e| e.to_string())?;
     Ok(rows
         .into_iter()
-        .map(|m| HistoryRow {
+        .map(|(m, citations)| HistoryRow {
             ordinal: m.ordinal,
             role: match m.role {
                 Role::User => "user",
@@ -106,6 +126,7 @@ pub(crate) fn chat_history(
                 RunState::Failed => "failed",
                 RunState::Interrupted => "interrupted",
             }),
+            citations,
         })
         .collect())
 }

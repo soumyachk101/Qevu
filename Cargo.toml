@@ -1,3 +1,3 @@
 [workspace]
-members = ["apps/desktop/src-tauri", "crates/qevu-core", "crates/qevu-inference", "crates/qevu-models", "crates/qevu-storage"]
+members = ["apps/desktop/src-tauri", "crates/qevu-core", "crates/qevu-inference", "crates/qevu-models", "crates/qevu-retrieval", "crates/qevu-storage"]
 resolver = "2"

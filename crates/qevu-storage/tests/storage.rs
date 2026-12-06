@@ -250,7 +250,7 @@ fn deletion_removes_descendants_provenance_and_search_terms() {
 
 #[test]
 fn future_and_unversioned_foreign_databases_remain_byte_identical() {
-    for version in [0, 3, 4] {
+    for version in [0, 4, 5] {
         let dir = tempdir().unwrap();
         let path = dir.path().join("fixture.sqlite");
         let db = Connection::open(&path).unwrap();

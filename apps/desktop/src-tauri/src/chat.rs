@@ -4,13 +4,15 @@
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 use crate::{
-    chat_run::{ChatEvent, Coordinator, RunError, SharedStore},
+    chat_run::{ChatEvent, Coordinator, RetrievalAttachment, RunError, SharedStore},
     conversations::Conversations,
     memory,
     models::Models,
+    projects::Projects,
     runtime::{self, ManagedRuntime},
 };
-use qevu_inference::{ChatRequest, Runtime, Status};
+use qevu_inference::{ChatRequest, Message, Role, Runtime, Status};
+use qevu_retrieval::{build_grounded_context, EvidenceStatus, RetrievalConfig};
 use qevu_storage::Uuid;
 use tauri::{ipc::Channel, AppHandle, Manager};
 
@@ -21,6 +23,7 @@ pub(crate) async fn chat_send(
     conversation_id: String,
     text: String,
     events: Channel<ChatEvent>,
+    project_id: Option<String>,
 ) -> Result<(), String> {
     if text.trim().is_empty() || text.contains('\0') {
         return Err("Invalid input".into());
@@ -29,6 +32,33 @@ pub(crate) async fn chat_send(
         return Err("Context limit".into());
     }
     let conversation = Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation")?;
+    let retrieval = match project_id {
+        Some(raw) if !raw.trim().is_empty() => {
+            let pid = Uuid::parse_str(raw.trim()).map_err(|_| "Invalid project")?;
+            let durable = app.state::<Conversations>().selected(false).clone();
+            let index = app.state::<Projects>().index.clone();
+            let query = text.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                let db = durable.lock().map_err(|_| "Storage".to_owned())?;
+                index
+                    .search(&db, pid, &query, RetrievalConfig::default())
+                    .map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|_| "Retrieval worker stopped".to_owned())??;
+            let ctx = build_grounded_context(&text, &res, 1200);
+            Some((
+                ctx.system_prompt,
+                RetrievalAttachment {
+                    project_id: pid,
+                    index: app.state::<Projects>().index.clone(),
+                    retrieved: res.chunks,
+                    abstained: res.status == EvidenceStatus::Insufficient,
+                },
+            ))
+        }
+        _ => None,
+    };
     let state = app.state::<ManagedRuntime>();
     let mut current = state.try_lock().map_err(|_| "Runtime busy")?;
     let store = app.state::<Conversations>().selected(temporary).clone();
@@ -47,9 +77,12 @@ pub(crate) async fn chat_send(
         &mut session.runtime,
         &app.state::<Coordinator>(),
         store,
-        temporary,
-        conversation,
-        text,
+        TurnInput {
+            temporary,
+            conversation,
+            text,
+            retrieval,
+        },
         move |event| events.send(event).map_err(|_| ()),
     )
     .await
@@ -74,22 +107,39 @@ pub(crate) async fn chat_send(
     .map_err(|_| "Generation worker stopped")?
 }
 
+struct TurnInput {
+    temporary: bool,
+    conversation: Uuid,
+    text: String,
+    retrieval: Option<(String, RetrievalAttachment)>,
+}
+
 async fn start_turn(
     runtime: &mut Runtime,
     coordinator: &Coordinator,
     store: SharedStore,
-    temporary: bool,
-    conversation: Uuid,
-    text: String,
+    input: TurnInput,
     sink: impl FnMut(ChatEvent) -> Result<(), ()> + Send + 'static,
 ) -> Result<tauri::async_runtime::JoinHandle<Result<(), RunError>>, String> {
+    let TurnInput {
+        temporary,
+        conversation,
+        text,
+        retrieval,
+    } = input;
+    let (rag_prompt, attachment) = match retrieval {
+        Some((system_prompt, attachment)) => (Some(system_prompt), Some(attachment)),
+        None => (None, None),
+    };
     let ctx = {
         let db = store.lock().map_err(|_| "Storage")?;
         memory::prepare_chat_context(&db, temporary, conversation, &text)?
     };
+    let mut initial_messages = ctx.build_messages(&text, None);
+    merge_rag_system_prompt(&mut initial_messages, rag_prompt.as_deref());
     let (mut request, mut budget) = runtime
         .prepare_turn(ChatRequest {
-            messages: ctx.build_messages(&text, None),
+            messages: initial_messages,
             max_tokens: 512,
         })
         .await
@@ -130,9 +180,11 @@ async fn start_turn(
                                 }
                             }
                         }
+                        let mut next_messages = ctx.build_messages(&text, Some(&clean_summary));
+                        merge_rag_system_prompt(&mut next_messages, rag_prompt.as_deref());
                         if let Ok((next_request, next_budget)) = runtime
                             .prepare_turn(ChatRequest {
-                                messages: ctx.build_messages(&text, Some(&clean_summary)),
+                                messages: next_messages,
                                 max_tokens: 512,
                             })
                             .await
@@ -157,10 +209,31 @@ async fn start_turn(
             generation,
             store,
             budget,
+            attachment,
             |db| db.start_run(conversation, &text, "gemma-4-E2B-it"),
             sink,
         )
         .map_err(|e| format!("{e:?}"))
+}
+
+fn merge_rag_system_prompt(messages: &mut Vec<Message>, rag_prompt: Option<&str>) {
+    let Some(rag) = rag_prompt.filter(|s| !s.trim().is_empty()) else {
+        return;
+    };
+    if let Some(first) = messages
+        .first_mut()
+        .filter(|m| matches!(m.role, Role::System))
+    {
+        first.content = format!("{rag}\n\n{}", first.content);
+    } else {
+        messages.insert(
+            0,
+            Message {
+                role: Role::System,
+                content: rag.to_owned(),
+            },
+        );
+    }
 }
 
 #[tauri::command]
@@ -230,9 +303,12 @@ mod tests {
                 &mut runtime,
                 &coordinator,
                 store.clone(),
-                false,
-                id,
-                prompt.into(),
+                TurnInput {
+                    temporary: false,
+                    conversation: id,
+                    text: prompt.into(),
+                    retrieval: None,
+                },
                 move |e| {
                     out.lock().unwrap().push(serde_json::to_value(e).unwrap());
                     Ok(())

@@ -15,6 +15,7 @@ mod conversations;
 mod memory;
 mod memory_pressure;
 mod models;
+mod projects;
 mod runtime;
 #[cfg(test)]
 mod security_audit;
@@ -53,6 +54,7 @@ fn main() {
             Ok(())
         })
         .manage(chat_run::Coordinator::default())
+        .manage(projects::Projects::default())
         .manage(runtime::ManagedRuntime::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
@@ -74,6 +76,13 @@ fn main() {
             models::model_import,
             models::model_cancel,
             models::model_remove,
+            projects::project_create,
+            projects::project_list,
+            projects::project_delete,
+            projects::project_preview,
+            projects::project_import,
+            projects::project_sources,
+            projects::project_source_open,
             runtime::runtime_start,
             runtime::runtime_stop,
             runtime::runtime_status

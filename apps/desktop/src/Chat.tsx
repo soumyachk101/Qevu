@@ -18,12 +18,13 @@ import {
 	type Budget,
 	type ChatEvent,
 	type Conversation,
-	type Message,
 	historyPage,
 	listChats,
+	type Message,
 	newChat,
 	sendChat,
 	stopChat,
+	type VerifiedCitation,
 } from "./lib/ipc/chat";
 
 const Markdown = lazy(async () => ({
@@ -66,14 +67,49 @@ interface Run {
 	terminal: boolean;
 }
 
+function CitationLinks({
+	citations,
+	onOpenCitation,
+}: {
+	citations?: VerifiedCitation[];
+	onOpenCitation?: (citation: VerifiedCitation) => void;
+}) {
+	if (!citations?.length) return null;
+	return (
+		<section className="chat-citations" aria-label="Verified citations">
+			{citations.map((cite) => {
+				const loc = cite.page
+					? `p. ${cite.page}, lines ${cite.lineStart}–${cite.lineEnd}`
+					: `lines ${cite.lineStart}–${cite.lineEnd}`;
+				return (
+					<button
+						key={`${cite.citationId}-${cite.chunkId}`}
+						type="button"
+						className="citation-link"
+						onClick={() => onOpenCitation?.(cite)}
+					>
+						[{cite.citationId}] {cite.displayName} ({loc})
+					</button>
+				);
+			})}
+		</section>
+	);
+}
+
 function ConversationView({
 	temporary,
 	conversation,
 	refreshTitles,
+	selectedProjectId,
+	selectedProjectName,
+	onOpenCitation,
 }: {
 	temporary: boolean;
 	conversation: Conversation;
 	refreshTitles: () => void;
+	selectedProjectId: string | null;
+	selectedProjectName: string | null;
+	onOpenCitation?: (citation: VerifiedCitation) => void;
 }) {
 	const [messages, setMessages] = useState<Message[]>([]);
 	const [loading, setLoading] = useState(true);
@@ -82,9 +118,13 @@ function ConversationView({
 	const [phase, setPhase] = useState<
 		"idle" | "starting" | "streaming" | "stopping" | "refreshing"
 	>("idle");
-	const [live, setLive] = useState<{ input: string; output: string } | null>(
-		null,
-	);
+	const [live, setLive] = useState<{
+		input: string;
+		output: string;
+		citations?: VerifiedCitation[];
+		abstained?: boolean;
+		invalidCitationIds?: string[];
+	} | null>(null);
 	const [notice, setNotice] = useState("");
 	const [retryText, setRetryText] = useState("");
 	const [budget, setBudget] = useState<Budget | null>(null);
@@ -201,6 +241,27 @@ function ConversationView({
 							part ? { ...part, output: part.output + event.text } : part,
 						);
 						break;
+					case "citations":
+						setLive((part) =>
+							part
+								? {
+										...part,
+										citations: event.citations,
+										abstained: event.abstained,
+										invalidCitationIds: event.invalidCitationIds,
+									}
+								: part,
+						);
+						if (event.abstained) {
+							setNotice(
+								"Insufficient project evidence found; response abstained.",
+							);
+						} else if (event.invalidCitationIds.length > 0) {
+							setNotice(
+								`Filtered unverified citation(s): ${event.invalidCitationIds.join(", ")}.`,
+							);
+						}
+						break;
 					case "terminal":
 						void finish(event.outcome, event.error);
 						break;
@@ -210,7 +271,7 @@ function ConversationView({
 		}
 
 		try {
-			await sendChat(temporary, id, text, receive);
+			await sendChat(temporary, id, text, receive, selectedProjectId);
 		} catch (error) {
 			if (run.current !== current || current.terminal) return;
 			await finish("failed", error);
@@ -290,7 +351,13 @@ function ConversationView({
 							<span className="message-state"> · {message.state}</span>
 						)}
 						{message.role === "assistant" ? (
-							<AssistantText text={message.content} />
+							<>
+								<AssistantText text={message.content} />
+								<CitationLinks
+									citations={message.citations}
+									onOpenCitation={onOpenCitation}
+								/>
+							</>
 						) : (
 							<p>{message.content}</p>
 						)}
@@ -305,6 +372,10 @@ function ConversationView({
 						<article className="message">
 							<strong>Qevu</strong>
 							<AssistantText text={live.output} streaming />
+							<CitationLinks
+								citations={live.citations}
+								onOpenCitation={onOpenCitation}
+							/>
 						</article>
 					</>
 				)}
@@ -331,6 +402,11 @@ function ConversationView({
 							Earlier turns omitted from this prompt: {budget.omittedTurns}.
 						</>
 					)}
+				</p>
+			)}
+			{selectedProjectName && (
+				<p className="grounded-banner">
+					Grounded in project: {selectedProjectName}
 				</p>
 			)}
 			<form
@@ -396,7 +472,17 @@ function ConversationView({
 	);
 }
 
-function Conversations({ temporary }: { temporary: boolean }) {
+function Conversations({
+	temporary,
+	selectedProjectId,
+	selectedProjectName,
+	onOpenCitation,
+}: {
+	temporary: boolean;
+	selectedProjectId: string | null;
+	selectedProjectName: string | null;
+	onOpenCitation?: (citation: VerifiedCitation) => void;
+}) {
 	const [items, setItems] = useState<Conversation[]>([]);
 	const [selected, setSelected] = useState<string | null>(null);
 	const [error, setError] = useState("");
@@ -562,6 +648,9 @@ function Conversations({ temporary }: { temporary: boolean }) {
 					temporary={temporary}
 					conversation={conversation}
 					refreshTitles={refresh}
+					selectedProjectId={selectedProjectId}
+					selectedProjectName={selectedProjectName}
+					onOpenCitation={onOpenCitation}
 				/>
 			) : (
 				!loading && !error && <p>Start a new conversation to send a message.</p>
@@ -570,7 +659,15 @@ function Conversations({ temporary }: { temporary: boolean }) {
 	);
 }
 
-export function Chat() {
+export function Chat({
+	selectedProjectId = null,
+	selectedProjectName = null,
+	onOpenCitation,
+}: {
+	selectedProjectId?: string | null;
+	selectedProjectName?: string | null;
+	onOpenCitation?: (citation: VerifiedCitation) => void;
+} = {}) {
 	const [temporary, setTemporary] = useState(false);
 	return (
 		<section className="chat" aria-labelledby="chat-heading">
@@ -588,7 +685,13 @@ export function Chat() {
 			{temporary && (
 				<p>Temporary conversations are kept only for this session.</p>
 			)}
-			<Conversations key={String(temporary)} temporary={temporary} />
+			<Conversations
+				key={String(temporary)}
+				temporary={temporary}
+				selectedProjectId={selectedProjectId}
+				selectedProjectName={selectedProjectName}
+				onOpenCitation={onOpenCitation}
+			/>
 		</section>
 	);
 }

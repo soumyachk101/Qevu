@@ -1,0 +1,136 @@
+/**
+ * [INPUT]: Projects renders project lists, import previews, source inventories, and citation previews.
+ * [OUTPUT]: Accessible layout, restrained lavender selection, and reduced-motion-safe source highlights.
+ * [POS]: Companion stylesheet imported by Projects.tsx.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.projects {
+	margin-block: 0.75rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+}
+
+.projects-heading,
+.projects-form,
+.projects-actions,
+.projects-list,
+.preview-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.6rem;
+}
+
+.projects-heading {
+	justify-content: space-between;
+}
+
+.projects h2,
+.projects h3,
+.projects h4 {
+	margin: 0;
+}
+
+.projects-form input {
+	font: inherit;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--secondary);
+	border-radius: 0.4rem;
+	padding: 0.45rem 0.65rem;
+}
+
+.projects-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.projects-list li {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+
+.projects-list button[aria-pressed="true"] {
+	background: var(--selection);
+	border-color: var(--accent);
+	font-weight: 650;
+}
+
+.project-preview,
+.project-sources,
+.source-viewer {
+	border-top: 1px solid var(--divider);
+	padding-top: 0.75rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+}
+
+.project-preview ul,
+.project-sources ul,
+.source-viewer ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	max-block-size: 16rem;
+	overflow: auto;
+}
+
+.project-sources li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	padding-block: 0.25rem;
+}
+
+.source-meta {
+	color: var(--secondary);
+	font-size: 0.875rem;
+}
+
+.source-chunk {
+	border: 1px solid var(--divider);
+	border-radius: 0.4rem;
+	padding: 0.6rem;
+}
+
+.source-chunk[data-highlighted="true"] {
+	border-color: var(--accent);
+	background: var(--selection);
+}
+
+.source-chunk pre {
+	margin: 0.4rem 0 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-family: ui-monospace, monospace;
+	font-size: 0.875rem;
+}
+
+.chat-citations {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+	margin-bottom: 0.75rem;
+}
+
+.citation-link {
+	font-size: 0.85rem;
+	padding: 0.25rem 0.55rem;
+}
+
+.grounded-banner {
+	margin: 0;
+	padding-inline-start: 0.65rem;
+	border-inline-start: 3px solid var(--accent);
+	color: var(--secondary);
+	font-size: 0.9rem;
+}
