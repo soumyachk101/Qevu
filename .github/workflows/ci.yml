@@ -83,6 +83,10 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
 
+      - name: Test build and release scripts
+        id: script_tests
+        run: node --test scripts/*.test.mjs
+
       - name: Prepare verified native runtime
         run: node scripts/prepare-desktop-runtime.mjs
 
@@ -98,38 +102,37 @@ jobs:
         id: rust_tests
         run: cargo test --locked --workspace
 
-      - name: Build native release executable
-        id: native
-        working-directory: apps/desktop
-        run: npm run tauri -- build --no-bundle --target ${{ matrix.target }} -- --locked
-
-      - name: Bundle the macOS application
+      - name: Build macOS arm64 installers
+        id: bundle_macos
         if: runner.os == 'macOS'
         working-directory: apps/desktop
-        run: |
-          npm run tauri -- build --bundles app --config '{"bundle":{"active":true}}' --target aarch64-apple-darwin -- --locked
+        run: npm run tauri -- build --bundles app,dmg --no-sign --target aarch64-apple-darwin -- --locked
 
-      - name: Archive the macOS application
+      - name: Verify macOS installer lifecycle
+        id: verify_macos
         if: runner.os == 'macOS'
-        run: tar -czf "${RUNNER_TEMP}/qevu-desktop.tar.gz" -C target/aarch64-apple-darwin/release/bundle/macos Qevu.app
+        run: node scripts/verify-macos-installer.mjs
 
-      - name: Retain macOS executable
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: application-${{ matrix.target }}
-          path: ${{ runner.temp }}/qevu-desktop.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Retain Windows executable
+      - name: Build Windows x64 installers
+        id: bundle_windows
         if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        run: npm run tauri -- build --bundles msi,nsis --target x86_64-pc-windows-msvc -- --locked
+
+      - name: Package unsigned installers and SHA-256 checksums
+        id: package_release
+        shell: pwsh
+        run: |
+          $bundleDir = Join-Path 'target' (Join-Path '${{ matrix.target }}' 'release/bundle')
+          $outDir = Join-Path $env:RUNNER_TEMP 'release-artifacts'
+          node scripts/package-release.mjs --target '${{ matrix.target }}' --bundle-dir $bundleDir --out-dir $outDir --channel unsigned --commit '${{ github.sha }}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Retain unsigned installer artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: application-${{ matrix.target }}
-          path: |
-            target/x86_64-pc-windows-msvc/release/qevu-desktop.exe
-            target/x86_64-pc-windows-msvc/release/runtime/
+          name: installers-unsigned-${{ matrix.target }}
+          path: ${{ runner.temp }}/release-artifacts/
           if-no-files-found: error
           retention-days: 14
 
@@ -143,6 +146,8 @@ jobs:
           runner=${{ matrix.runner }}
           runner_arch=${{ runner.arch }}
           job_status=${{ job.status }}
+          signing_status=unsigned
+          notarization_status=not_notarized
           checkout=${{ steps.checkout.outcome }}
           node_setup=${{ steps.node.outcome }}
           rust_toolchain_and_host=${{ steps.toolchain.outcome }}
@@ -152,10 +157,14 @@ jobs:
           typecheck=${{ steps.types.outcome }}
           frontend_tests=${{ steps.frontend_tests.outcome }}
           frontend_build=${{ steps.frontend_build.outcome }}
+          script_tests=${{ steps.script_tests.outcome }}
           rustfmt=${{ steps.rustfmt.outcome }}
           clippy=${{ steps.clippy.outcome }}
           rust_tests=${{ steps.rust_tests.outcome }}
-          native_build=${{ steps.native.outcome }}
+          macos_bundle=${{ steps.bundle_macos.outcome }}
+          macos_installer_verify=${{ steps.verify_macos.outcome }}
+          windows_bundle=${{ steps.bundle_windows.outcome }}
+          package_release=${{ steps.package_release.outcome }}
           '@ | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'desktop-ci.txt')
 
       - name: Retain build evidence

@@ -44,21 +44,32 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-## Build the desktop app
+## Build and package the desktop app
 
-From the repository root, prepare the runtime on Apple Silicon macOS or x64 Windows with a native Node.js installation. The script downloads the matching llama.cpp b12359 archive from GitHub (16.9 MB on macOS, 25.1 MB on Windows). It verifies the byte count and SHA-256 from `runtime/gemma-e2b.json` before extraction. This step requires no model weights.
+From the repository root, prepare the runtime on Apple Silicon macOS or x64 Windows with a native Node.js installation. The script downloads the matching llama.cpp b12359 archive from GitHub (16.9 MB on macOS, 25.1 MB on Windows). It verifies the byte count and SHA-256 from `runtime/gemma-e2b.json` before extraction. Installers never bundle GGUF model weights.
 
 ```sh
 node scripts/prepare-desktop-runtime.mjs
 cd apps/desktop
-npm run tauri -- build --no-bundle -- --locked
+# Apple Silicon macOS (.app and .dmg, explicitly unsigned personal build):
+npm run tauri -- build --bundles app,dmg --no-sign -- --locked
+# Windows x64 (.msi and -setup.exe):
+# npm run tauri -- build --bundles msi,nsis -- --locked
 ```
 
-This embeds the production frontend in a native release executable. From the repository root, launch `target/release/qevu-desktop` on macOS or `target\release\qevu-desktop.exe` on Windows. Pull requests and pushes to `main` run the same checks and native build on each platform. Each CI job retains its step outcomes and successful builds for 14 days.
+After building installers, stage checksums, signing-status metadata, and license notices:
+
+```sh
+node scripts/package-release.mjs --target aarch64-apple-darwin --bundle-dir target/release/bundle --out-dir dist-release --channel unsigned
+```
+
+On macOS, `node scripts/verify-macos-installer.mjs` mounts the built `.dmg` in a temporary sandbox and verifies clean installation, bundled runtime and notice integrity, unsigned status, upgrade data preservation, and clean `.app` removal.
+
+Pull requests and pushes to `main` run the same checks and installer builds on each platform. CI builds are **unsigned personal/CI artifacts** (`-unsigned`, not notarized or Authenticode-signed) and are never labeled as signed public releases. See [RELEASE.md](RELEASE.md) for checksum verification, release qualification, signing gates, and rollback steps, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled runtime and dependency notices.
 
 The default runtime cache is `.cache/qevu/runtime` under your home directory. For an offline build, set `QEVU_RUNTIME_CACHE` to a directory containing the matching archive under its original filename. A qualification cache containing that archive also works. Run `node scripts/prepare-desktop-runtime.mjs --offline` from the repository root to require a cache hit. Each run verifies the cached archive.
 
-The generated `apps/desktop/src-tauri/gen/runtime/` directory contains the server, its sibling libraries, upstream notices and `inventory.json`. The inventory records the native target, runtime revision, archive digest, relative server path and SHA-256 of each payload file. Preparation reuses an identical tree. When changing pins or targets, remove the old generated runtime directory before preparing the new one.
+The generated `apps/desktop/src-tauri/gen/runtime/` directory contains the server, its sibling libraries, upstream notices and `inventory.json`. The inventory records the native target, runtime revision, archive digest, relative server path and SHA-256 of each payload file. Desktop bundles also include `notices/LICENSE-llama` and `notices/THIRD_PARTY_NOTICES.md`. Preparation reuses an identical tree. When changing pins or targets, remove the old generated runtime directory before preparing the new one.
 
 ## Qualify the standalone model
 
