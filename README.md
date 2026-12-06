@@ -45,3 +45,27 @@ npm run tauri -- build --no-bundle -- --locked
 ```
 
 This embeds the production frontend in a native release executable. From the repository root, launch `target/release/qevu-desktop` on macOS or `target\release\qevu-desktop.exe` on Windows. Pull requests and pushes to `main` run the same checks and native build on each platform. Each CI job retains its step outcomes and successful builds for 14 days.
+
+## Qualify the standalone model
+
+Use Node.js 22.22.3 and run these PowerShell commands from the repository root on Windows x64 or Apple Silicon macOS. The provisioner downloads and verifies the Gemma 4 E2B instruction-tuned Q4_0 text model (about 3.35 GB) and the pinned llama.cpp runtime for your platform. Node.js is a build and qualification tool.
+
+```powershell
+$directory = Join-Path ([System.IO.Path]::GetTempPath()) 'qevu-qualification'
+node scripts/provision-qualification.mjs --directory $directory
+```
+
+After provisioning, you can disconnect from the network. Use the same shell to run the CPU probe with the verified local inputs.
+
+```powershell
+$inputs = Join-Path $directory 'inputs.json'
+node scripts/qualify-inference.mjs --inputs $inputs --backend cpu --output (Join-Path $directory 'qualification-result-cpu.json')
+```
+
+Hosted CI runs the CPU probe on both platforms. To collect separate Metal evidence on a physical Apple Silicon Mac, use the same inputs.
+
+```powershell
+node scripts/qualify-inference.mjs --inputs $inputs --backend metal --output (Join-Path $directory 'qualification-result-metal.json')
+```
+
+Each result covers standalone text inference on the tested machine and backend. Chat integration in the desktop app is still pending. Google lists the model under Apache 2.0, and llama.cpp uses the MIT license. [Google model card](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/blob/675cff42a74c774d6cb76f76d8eacb49b48c9b93/README.md) · [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0) · [llama.cpp license](https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/LICENSE)

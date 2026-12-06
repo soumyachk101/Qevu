@@ -1,0 +1,86 @@
+# [INPUT]: Pinned model manifest, provisioner and standalone inference probe.
+# [OUTPUT]: One sanitized CPU qualification result per native target when available.
+# [POS]: Runs model qualification independently of the desktop build.
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+name: Model qualification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &qualification_paths
+      - 'runtime/gemma-e2b.json'
+      - 'scripts/**'
+      - '.github/workflows/model-qualification.yml'
+  push:
+    branches: [main]
+    paths: *qualification_paths
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    name: CPU / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: Arm64
+            target: macos-arm64
+          - runner: windows-2022
+            architecture: X64
+            target: windows-x64
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assert runner architecture
+        run: |
+          $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($architecture.ToString() -ne '${{ matrix.architecture }}') {
+            throw "Unexpected OS architecture: $architecture"
+          }
+
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.22.3'
+          package-manager-cache: false
+
+      - name: Test qualification tools
+        timeout-minutes: 5
+        run: node --test scripts/provision-qualification.test.mjs scripts/qualify-inference.test.mjs
+
+      - name: Download and verify qualification inputs
+        timeout-minutes: 25
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'qualification'
+          node scripts/provision-qualification.mjs --directory $directory
+
+      - name: Run offline CPU probe
+        id: probe
+        timeout-minutes: 25
+        env:
+          HF_HUB_OFFLINE: '1'
+          LLAMA_ARG_OFFLINE: '1'
+        run: |
+          $inputs = Join-Path $env:RUNNER_TEMP 'qualification/inputs.json'
+          $result = Join-Path $env:RUNNER_TEMP 'qualification-result.json'
+          node scripts/qualify-inference.mjs --inputs $inputs --backend cpu --output $result
+
+      - name: Retain sanitized CPU result
+        if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-result-${{ matrix.target }}-cpu
+          path: ${{ runner.temp }}/qualification-result.json
+          if-no-files-found: error
+          retention-days: 14
