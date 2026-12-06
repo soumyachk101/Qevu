@@ -8,8 +8,8 @@ import { execFile, spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { join } from 'node:path';
 import { ProbeError } from './qualify-stream.mjs';
+import { createProcessResourceSampler } from './process-resources.mjs';
 
 const execute = promisify(execFile);
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
@@ -23,19 +23,6 @@ export async function reportedVersion(server, signal) {
     .exec(result.stdout + '\n' + result.stderr)?.slice(1);
 }
 
-async function sampleRSS(pid, signal) {
-  const options = { signal, timeout: 2000, killSignal: 'SIGKILL', maxBuffer: 65536, windowsHide: true };
-  if (process.platform === 'win32') {
-    const result = await execute(join(process.env.SystemRoot, 'System32', 'tasklist.exe'),
-      ['/FI', 'PID eq ' + pid, '/FO', 'CSV', '/NH'], options);
-    const fields = result.stdout.trim().split('","');
-    if (fields[1] !== String(pid) || !/K"\s*$/i.test(fields.at(-1))) return;
-    return Number(fields.at(-1).replace(/[^\d]/g, ''));
-  }
-  const result = await execute('/bin/ps', ['-o', 'rss=', '-p', String(pid)], options);
-  return Number(result.stdout.trim());
-}
-
 export function cancelledSlotRelease(trace) {
   const index = trace.findIndex(e => e.type === 'cancel');
   if (index < 0) return;
@@ -44,9 +31,11 @@ export function cancelledSlotRelease(trace) {
   return trace.slice(index + 1).find(e => e.type === 'release' && e.task === task && e.slot === 0);
 }
 
+export const probeModel = 'qevu-probe';
+
 export function startServer({ server, model, backend, key, signal, context, report }) {
   const gpu = backend === 'metal';
-  const args = ['--model', model, '--alias', 'qevu-probe', '--host', '127.0.0.1', '--port', '0',
+  const args = ['--model', model, '--alias', probeModel, '--host', '127.0.0.1', '--port', '0',
     '--verbosity', '4', '--offline', '--no-ui', '--no-agent', '--no-ui-mcp-proxy', '--no-mmproj', '--parallel', '1',
     '--ctx-size', String(context), '--slots', '--reasoning', 'off', '--reasoning-format', 'deepseek',
     '--jinja', '--cache-ram', '0', '--no-context-shift', '--fit', 'off', '--perf', '--log-colors', 'off',
@@ -64,23 +53,16 @@ export function startServer({ server, model, backend, key, signal, context, repo
   const events = [];
   const evidence = report.backendEvidence = { deviceArgument: gpu ? 'MTL0' : 'none', modelBuffersMiB: {} };
   const memory = report.memory = {
-    sampledPeakRSS: { value: null, unit: 'KiB', samples: 0, method: process.platform === 'win32'
-      ? 'Maximum tasklist working set sampled at approximately 500 ms intervals'
+    sampledPeakRSS: { value: null, unit: 'KiB', samples: 0, source: process.platform === 'win32'
+      ? 'System.Diagnostics.Process.WorkingSet64'
+      : 'ps rss', method: process.platform === 'win32'
+      ? 'Maximum process working set sampled at approximately 500 ms intervals'
       : 'Maximum ps rss sampled at approximately 500 ms intervals' },
-    peakDeviceMemory: { value: null, reason: 'No process-wide GPU high-water mark exposed by server' }
+    peakDeviceMemory: { value: null, unit: 'bytes', source: 'unavailable',
+      reason: 'No process-attributable GPU high-water mark exposed by server' }
   };
-  const sampler = (async () => {
-    while (child.pid && !sessionSignal.aborted) {
-      try {
-        const value = await sampleRSS(child.pid, sessionSignal);
-        if (Number.isFinite(value) && value > 0) {
-          memory.sampledPeakRSS.value = Math.max(memory.sampledPeakRSS.value ?? 0, value);
-          memory.sampledPeakRSS.samples++;
-        }
-      } catch { /* Sampling is optional on hosts without a process counter. */ }
-      await sleep(500, null, { signal: sessionSignal }).catch(() => {});
-    }
-  })();
+  const resourceSampler = createProcessResourceSampler({ pid: child.pid, signal: sessionSignal });
+  resourceSampler.start();
 
   function line(s) {
     const address = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(s);
@@ -105,7 +87,7 @@ export function startServer({ server, model, backend, key, signal, context, repo
     if (layers) evidence.layers = { offloaded: +layers[1], total: +layers[2] };
     const slot = /id\s+(\d+)\s*\| task (\d+) \| (processing task|stop processing: n_tokens = (\d+), truncated = (\d+))/.exec(s);
     const cancel = /cancel task, id_task = (\d+)/.exec(s);
-    if (events.length >= 128) return;
+    if (events.length > 1024) events.splice(0, 512);
     if (slot) events.push({ type: slot[4] ? 'release' : 'start', slot: +slot[1], task: +slot[2],
       tokens: Number(slot[4]), truncated: Number(slot[5]), time: performance.now() });
     if (cancel) events.push({ type: 'cancel', task: +cancel[1], time: performance.now() });
@@ -162,7 +144,7 @@ export function startServer({ server, model, backend, key, signal, context, repo
     } finally { res.destroy(); }
   }
   return {
-    waitFor, open, json, events, ready: () => waitFor(() => port, 180000, 'server startup timed out'),
+    waitFor, open, json, events, beginResourcePhase: resourceSampler.beginPhase, ready: () => waitFor(() => port, 180000, 'server startup timed out'),
     verifyBackend() {
       const buffers = Object.keys(evidence.modelBuffersMiB);
       const metal = buffers.some(name => /^(MTL\d|Metal)/i.test(name));
@@ -173,7 +155,16 @@ export function startServer({ server, model, backend, key, signal, context, repo
     async stop() {
       if (child.exitCode === null && child.signalCode === null && child.pid) child.kill('SIGTERM');
       const timer = setTimeout(() => child.kill('SIGKILL'), 1500);
-      try { await closed; await sampler; } finally { clearTimeout(timer); }
+      try {
+        await closed;
+        await resourceSampler.stop();
+        const processResources = resourceSampler.report();
+        memory.processResources = processResources;
+        if (processResources.resident.samples) {
+          memory.sampledPeakRSS.value = Math.ceil(processResources.resident.peakBytes / 1024);
+          memory.sampledPeakRSS.samples = processResources.resident.samples;
+        }
+      } finally { clearTimeout(timer); }
       if (!memory.sampledPeakRSS.samples) memory.sampledPeakRSS.reason = 'Process RSS counter unavailable';
     }
   };

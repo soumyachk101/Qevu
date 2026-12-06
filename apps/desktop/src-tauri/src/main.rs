@@ -12,6 +12,7 @@ mod chat;
 mod chat_run;
 mod conversation_search;
 mod conversations;
+mod memory_pressure;
 mod models;
 mod runtime;
 #[cfg(test)]

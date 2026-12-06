@@ -317,6 +317,7 @@ it("opens a search match outside the recent list and retains it after a send", a
 	);
 });
 
+<<<<<<< HEAD
 it("collapses and reopens the sidebar, exposes accessible landmarks, and handles Cmd/Ctrl+N and Shift+Enter", async () => {
 	await act(async () => root.render(<Chat />));
 	const sidebar = container.querySelector("#chat-sidebar-panel");
@@ -360,4 +361,13 @@ it("collapses and reopens the sidebar, exposes accessible landmarks, and handles
 		);
 	});
 	expect(container.querySelector("#chat-sidebar-panel")).not.toBeNull();
+});
+
+it("keeps the draft available when native memory pressure blocks model loading", async () => {
+	await act(async () => root.render(<Chat />));
+	failure = "MemoryPressure";
+	await type("Keep this draft");
+	await key("Enter");
+	expect(composer().value).toBe("Keep this draft");
+	expect(container.textContent).toContain("Free some memory and try again.");
 });

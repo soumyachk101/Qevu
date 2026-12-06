@@ -83,3 +83,13 @@ node scripts/qualify-inference.mjs --inputs $inputs --backend metal --output (Jo
 ```
 
 Each result covers standalone text inference on the tested machine and backend. Google lists the model under Apache 2.0, and llama.cpp uses the MIT license. [Google model card](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/blob/675cff42a74c774d6cb76f76d8eacb49b48c9b93/README.md) · [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0) · [llama.cpp license](https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/LICENSE)
+
+## Measure local inference
+
+After provisioning the pinned inputs, run the benchmark from the repository root. It records one process-cold generation, three warmups, five measured warm generations, a loaded idle interval and server-confirmed cancellation. The synthetic prompt fills roughly 98% of a 4K slot. Each generation requests fresh prompt evaluation.
+
+```powershell
+node scripts/benchmark-inference.mjs --inputs $inputs --backend cpu --context 4096 --output (Join-Path $directory 'benchmark-4k')
+```
+
+The output directory contains `benchmark-raw.csv` and `benchmark-summary.json`. Apple Silicon also accepts `--backend metal`. Larger context sizes are explicit experiments subject to local memory preflight. The pressure and memory estimates do not qualify a production context size. The RSS peak is sampled process memory. Process-attributable GPU memory is reported as unavailable.

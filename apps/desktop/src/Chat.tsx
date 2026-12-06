@@ -48,6 +48,8 @@ function sendError(error: unknown) {
 		typeof error === "object" && error !== null && "code" in error
 			? String(error.code)
 			: String(error);
+	if (code === "MemoryPressure")
+		return "Your computer is low on memory. Free some memory and try again.";
 	if (/context|overflow|too.?long|token.?limit/i.test(code))
 		return "This message exceeds the available context. Shorten it and try again.";
 	if (/busy|active.?run/i.test(code))

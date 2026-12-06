@@ -1,12 +1,12 @@
 /**
  * [INPUT]: Consumes byte chunks from the pinned server's OpenAI chat event stream.
- * [OUTPUT]: Exports readChatStream and ProbeError for the offline probe and fixtures.
+ * [OUTPUT]: Exports readChatStream and ProbeError for the offline probe and fixtures, with optional packet observation.
  * [POS]: Separates transport termination, visible deltas and model completion evidence.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 export class ProbeError extends Error {}
 
-export async function readChatStream(body, onVisible = () => {}) {
+export async function readChatStream(body, onVisible = () => {}, onPacket = () => {}) {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let pending = '';
   let bytes = 0;
@@ -34,6 +34,7 @@ export async function readChatStream(body, onVisible = () => {}) {
     if (packet?.error || !Array.isArray(packet?.choices) || packet.choices.length > 1) {
       throw new ProbeError('invalid or error stream event');
     }
+    onPacket(packet);
     const choice = packet.choices[0];
     if (choice) {
       if (finish || choice.index !== 0 || !choice.delta || choice.delta.tool_calls) {

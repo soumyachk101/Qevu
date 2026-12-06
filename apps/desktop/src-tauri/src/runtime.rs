@@ -136,6 +136,7 @@ pub(crate) async fn load(
     engine: Option<Engine>,
 ) -> Result<Session, String> {
     let (files, lease) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        crate::memory_pressure::before_model_load()?;
         let lease = manager
             .lease(qevu_models::ArtifactId::Text)
             .map_err(|e| e.to_string())?;
