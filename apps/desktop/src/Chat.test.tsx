@@ -1,0 +1,269 @@
+// @vitest-environment jsdom
+/**
+ * [INPUT]: Native command fixtures drive Chat through real DOM controls and per-send channels.
+ * [OUTPUT]: Covers partial stops, channel isolation, history recovery and failed input retry.
+ * [POS]: Exercises the renderer and typed chat adapter together at the native boundary.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Chat } from "./Chat";
+import type { ChatEvent, Message } from "./lib/ipc/chat";
+
+vi.mock("@tauri-apps/api/core", () => ({
+	invoke: vi.fn(),
+	Channel: class {},
+}));
+
+const native = vi.mocked(invoke);
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let history: Message[];
+let failure: string | null;
+let sends: {
+	events: { onmessage(event: ChatEvent): void };
+	finish: () => void;
+}[];
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+	history = [];
+	failure = null;
+	sends = [];
+	native.mockReset();
+	native.mockImplementation(async (name, args) => {
+		const input = args as Record<string, unknown>;
+		switch (name) {
+			case "chat_list":
+				return input.temporary ? [] : [{ id: "saved", title: "Fixture chat" }];
+			case "chat_new":
+				return "private";
+			case "chat_history":
+				return input.temporary
+					? []
+					: history
+							.filter((row) => row.ordinal > Number(input.afterOrdinal))
+							.slice(0, 64);
+			case "chat_send":
+				if (failure) throw failure;
+				return new Promise<void>((finish) => {
+					sends.push({
+						events: input.events as (typeof sends)[number]["events"],
+						finish,
+					});
+				});
+			case "chat_stop":
+				return;
+			default:
+				throw new Error("Unexpected fixture command");
+		}
+	});
+});
+
+afterEach(async () => {
+	await act(async () => root.unmount());
+	container.remove();
+	vi.unstubAllGlobals();
+});
+
+function control(label: string) {
+	const found = Array.from(container.querySelectorAll("button")).find(
+		(button) => button.textContent === label,
+	);
+	if (!found) throw new Error(`Missing ${label}`);
+	return found;
+}
+
+function composer() {
+	const field = container.querySelector("textarea");
+	if (!field) throw new Error("Missing composer");
+	return field;
+}
+
+async function type(text: string) {
+	const field = composer();
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(
+			HTMLTextAreaElement.prototype,
+			"value",
+		)?.set?.call(field, text);
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+}
+
+async function key(key: string) {
+	await act(async () => {
+		composer().dispatchEvent(
+			new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+		);
+	});
+}
+
+it("streams ordered deltas and restores the stored partial reply after Escape", async () => {
+	await act(async () => root.render(<Chat />));
+	await type("Hello");
+	await key("Enter");
+	const { events, finish } = sends[0];
+	await act(async () => {
+		events.onmessage({ runId: "r", sequence: 0, kind: "started" });
+		events.onmessage({
+			runId: "r",
+			sequence: 1,
+			kind: "budget",
+			contextTokens: 100,
+			promptTokens: 40,
+			outputReserve: 50,
+			safetyMargin: 10,
+			omittedTurns: 2,
+		});
+		events.onmessage({
+			runId: "r",
+			sequence: 2,
+			kind: "delta",
+			text: "First words",
+		});
+		events.onmessage({
+			runId: "r",
+			sequence: 1,
+			kind: "delta",
+			text: "late delta",
+		});
+		events.onmessage({
+			runId: "other",
+			sequence: 90,
+			kind: "delta",
+			text: "foreign delta",
+		});
+	});
+	expect(container.textContent).toContain("First words");
+	expect(container.textContent).not.toMatch(/late delta|foreign delta/);
+	expect(container.textContent).toContain("40 prompt tokens");
+	expect(container.textContent).toContain("omitted from this prompt: 2");
+	await key("Escape");
+	expect(native).toHaveBeenCalledWith("chat_stop", { runId: "r" });
+	history = [
+		{ ordinal: 1, role: "user", content: "Hello", state: null },
+		{
+			ordinal: 2,
+			role: "assistant",
+			content: "First words saved",
+			state: "cancelled",
+		},
+	];
+	await act(async () => {
+		events.onmessage({
+			runId: "r",
+			sequence: 3,
+			kind: "terminal",
+			outcome: "cancelled",
+		});
+		finish();
+	});
+	expect(container.textContent).toContain("First words saved");
+	expect(container.textContent).toContain("Response stopped.");
+});
+
+it("isolates temporary conversations from an in-flight saved conversation", async () => {
+	await act(async () => root.render(<Chat />));
+	await type("Saved input");
+	await key("Enter");
+	const old = sends[0];
+	await act(async () =>
+		container
+			.querySelector<HTMLInputElement>('input[type="checkbox"]')
+			?.click(),
+	);
+	await act(async () => control("New conversation").click());
+	expect(native).toHaveBeenCalledWith("chat_history", {
+		temporary: true,
+		conversationId: "private",
+		afterOrdinal: 0,
+	});
+	await type("Private input");
+	await key("Enter");
+	expect(sends[1].events).not.toBe(old.events);
+	await act(async () => {
+		old.events.onmessage({ runId: "old", sequence: 1, kind: "started" });
+		old.events.onmessage({
+			runId: "old",
+			sequence: 2,
+			kind: "delta",
+			text: "Retired reply",
+		});
+		old.events.onmessage({
+			runId: "old",
+			sequence: 3,
+			kind: "terminal",
+			outcome: "failed",
+		});
+		old.finish();
+		sends[1].events.onmessage({ runId: "new", sequence: 1, kind: "started" });
+		sends[1].events.onmessage({
+			runId: "new",
+			sequence: 2,
+			kind: "delta",
+			text: "Private reply",
+		});
+	});
+	expect(native).toHaveBeenCalledWith("chat_stop", { runId: "old" });
+	expect(container.textContent).toContain("Private reply");
+	expect(container.textContent).not.toMatch(
+		/Saved input|Retired reply|Fixture chat/,
+	);
+});
+
+it("loads remaining history, explains overflow and retries the preserved input", async () => {
+	history = Array.from({ length: 65 }, (_, index) => ({
+		ordinal: index + 1,
+		role: "user",
+		content: `History row ${index + 1}`,
+		state: null,
+	}));
+	await act(async () => root.render(<Chat />));
+	expect(native).toHaveBeenCalledWith("chat_history", {
+		temporary: false,
+		conversationId: "saved",
+		afterOrdinal: 64,
+	});
+	expect(container.textContent).toContain("History row 65");
+	failure = "ContextOverflow";
+	await type("Failed input");
+	await key("Enter");
+	expect(composer().value).toBe("Failed input");
+	expect(container.textContent).toContain("exceeds the available context");
+	failure = null;
+	await act(async () => control("Retry message").click());
+	expect(native).toHaveBeenLastCalledWith("chat_send", {
+		temporary: false,
+		conversationId: "saved",
+		text: "Failed input",
+		events: sends[0].events,
+	});
+});
+
+it("can retry an interrupted turn recovered from storage after reopening", async () => {
+	history = [
+		{ ordinal: 1, role: "user", content: "Recovered question", state: null },
+		{
+			ordinal: 2,
+			role: "assistant",
+			content: "Partial answer",
+			state: "interrupted",
+		},
+	];
+	await act(async () => root.render(<Chat />));
+	expect(container.textContent).toContain("interrupted");
+	expect(container.textContent).toContain("Partial answer");
+	await act(async () => control("Retry message").click());
+	expect(native).toHaveBeenLastCalledWith("chat_send", {
+		temporary: false,
+		conversationId: "saved",
+		text: "Recovered question",
+		events: sends[0].events,
+	});
+});

@@ -1,8 +1,9 @@
 //! [INPUT]: Child-reported port, session credentials, typed messages and an output limit.
-//! [OUTPUT]: Authenticated readiness and bounded OpenAI chat deltas with terminal usage.
+//! [OUTPUT]: Authenticated readiness, rendered prompt token counts and bounded OpenAI chat deltas with terminal usage.
 //! [POS]: Connects directly to IPv4 loopback. The native caller cannot specify a route.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
+use crate::budget::{TurnBudget, CONTEXT_TOKENS};
 use crate::process::Process;
 use crate::stream::Decoder;
 use crate::{ChatRequest, Completion, Error};
@@ -135,7 +136,7 @@ impl Session {
             || props["model_alias"].as_str() != Some(self.alias.as_str())
             || props["model_path"].as_str().map(Path::new) != Some(model)
             || props["total_slots"] != 1
-            || props["default_generation_settings"]["n_ctx"] != 4096
+            || props["default_generation_settings"]["n_ctx"] != CONTEXT_TOKENS
             || props["ui"] != false
             || props["cors_proxy_enabled"] != false
             || hex::encode(Sha256::digest(template.as_bytes())) != TEMPLATE_SHA
@@ -153,13 +154,12 @@ impl Session {
         }
     }
 
-    pub(crate) async fn generate(
-        &self,
-        request: ChatRequest,
-        tx: mpsc::Sender<String>,
-    ) -> Result<Completion, Error> {
-        let mut chat = json!({"model":self.alias, "messages":request.messages,
-            "chat_template_kwargs":{"enable_thinking":false}});
+    pub(crate) fn chat(&self, messages: impl serde::Serialize) -> Value {
+        json!({"model":self.alias, "messages":messages,
+            "chat_template_kwargs":{"enable_thinking":false}})
+    }
+
+    pub(crate) async fn prompt_tokens(&self, chat: &Value) -> Result<u32, Error> {
         let rendered = self.json("/apply-template", Some(chat.clone())).await?;
         let prompt = rendered["prompt"].as_str().ok_or(Error::Protocol)?;
         let tokenized = self
@@ -174,9 +174,17 @@ impl Session {
         if tokens.is_empty() || tokens.iter().any(|v| v.as_u64().is_none()) {
             return Err(Error::Protocol);
         }
-        if tokens.len() + usize::from(request.max_tokens) + 16 > 4096 {
-            return Err(Error::Context);
-        }
+        u32::try_from(tokens.len()).map_err(|_| Error::Limit)
+    }
+
+    pub(crate) async fn generate(
+        &self,
+        request: ChatRequest,
+        tx: mpsc::Sender<String>,
+    ) -> Result<Completion, Error> {
+        let mut chat = self.chat(&request.messages);
+        let prompt_tokens = self.prompt_tokens(&chat).await?;
+        TurnBudget::measured(prompt_tokens, request.max_tokens, 0)?;
         chat["stream"] = json!(true);
         chat["stream_options"] = json!({"include_usage":true});
         chat["temperature"] = json!(0);
@@ -195,7 +203,7 @@ impl Session {
         if kind != Some("text/event-stream") {
             return Err(Error::Protocol);
         }
-        let mut parser = Decoder::new(tokens.len() as u32, request.max_tokens);
+        let mut parser = Decoder::new(prompt_tokens, request.max_tokens);
         while let Some(frame) = reply.response.body_mut().frame().await {
             if let Ok(bytes) = frame.map_err(|_| Error::Transport)?.into_data() {
                 for delta in parser.feed(&bytes)? {

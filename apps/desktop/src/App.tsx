@@ -1,12 +1,13 @@
 /**
- * [INPUT]: readAppInfo reads native package metadata from the IPC adapter.
- * [OUTPUT]: App renders the wordmark and the desktop version or a retry action.
- * [POS]: Root desktop view. Mounts ModelManager independently of package metadata.
+ * [INPUT]: Chat, ModelManager and readAppInfo supply the desktop workflows.
+ * [OUTPUT]: App opens chat and provides access to local models and package metadata.
+ * [POS]: Root desktop view. Setup and metadata stay available during chat recovery.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useEffect, useState } from "react";
 import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
 
+import { Chat } from "./Chat";
 import { ModelManager } from "./ModelManager";
 
 type State =
@@ -39,7 +40,14 @@ export function App() {
 
 	return (
 		<main>
-			<h1>qevu</h1>
+			<header className="app-heading">
+				<h1>qevu</h1>
+			</header>
+			<Chat />
+			<details className="model-settings">
+				<summary>Local models</summary>
+				<ModelManager />
+			</details>
 			<output>
 				{state.kind === "loading" && "Reading desktop version…"}
 				{state.kind === "ready" &&
@@ -51,7 +59,6 @@ export function App() {
 					Try again
 				</button>
 			)}
-			<ModelManager />
 		</main>
 	);
 }

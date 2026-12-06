@@ -1,5 +1,5 @@
 //! [INPUT]: Operator-selected qualification inputs.json and a qualified backend.
-//! [OUTPUT]: Ignored offline lifecycle smoke covering authenticated startup, stream and cancellation.
+//! [OUTPUT]: Opt-in offline lifecycle and near-limit prompt budget smoke tests.
 //! [POS]: Exercises only the public host API against the real pinned executable and model.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -64,14 +64,19 @@ fn request(text: &str, max_tokens: u16) -> ChatRequest {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires verified local qualification inputs and supported hardware"]
-async fn real_inference_lifecycle() -> Result<(), Error> {
-    let profile = Profile::Text4096(match std::env::var("QEVU_INFERENCE_BACKEND").as_deref() {
+fn profile() -> Result<Profile, Error> {
+    let backend = match std::env::var("QEVU_INFERENCE_BACKEND").as_deref() {
         Ok("metal") => Backend::Metal,
         Ok("cpu") | Err(std::env::VarError::NotPresent) => Backend::Cpu,
         _ => return Err(Error::Unsupported),
-    });
+    };
+    Ok(Profile::Text4096(backend))
+}
+
+#[tokio::test]
+#[ignore = "requires verified local qualification inputs and supported hardware"]
+async fn real_inference_lifecycle() -> Result<(), Error> {
+    let profile = profile()?;
     let mut runtime = Runtime::new(inputs()?);
     runtime.start(profile).await?;
     runtime.health().await?;
@@ -113,4 +118,58 @@ async fn real_inference_lifecycle() -> Result<(), Error> {
     runtime.stop()?;
     assert_eq!(runtime.status(), Status::Stopped);
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires verified local qualification inputs and supported hardware"]
+async fn near_limit_budget_agrees_with_real_generation() -> Result<(), Error> {
+    let mut runtime = Runtime::new(inputs()?);
+    runtime.start(profile()?).await?;
+    let chat = ChatRequest {
+        messages: vec![
+            Message {
+                role: Role::System,
+                content: "Answer briefly.".into(),
+            },
+            Message {
+                role: Role::User,
+                content: " blue".repeat(600),
+            },
+            Message {
+                role: Role::Assistant,
+                content: "Blue.".into(),
+            },
+            Message {
+                role: Role::User,
+                content: format!("{}\nName the repeated color.", " red".repeat(3800)),
+            },
+        ],
+        max_tokens: 32,
+    };
+    let (prepared, budget) = runtime.prepare_turn(chat).await?;
+    assert_eq!(budget.omitted_turns, 1);
+    assert_eq!(budget.context_tokens, 4096);
+    assert_eq!(budget.output_reserve, 32);
+    assert!(budget.prompt_tokens >= 3750);
+    assert!(budget.prompt_tokens + budget.output_reserve + budget.safety_margin <= 4096);
+
+    let mut stream = runtime.generate(prepared)?;
+    loop {
+        match stream.next().await.ok_or(Error::Protocol)?.kind {
+            EventKind::Delta(_) => continue,
+            EventKind::Terminal(Terminal::Completed(usage)) => {
+                assert_eq!(usage.prompt_tokens, budget.prompt_tokens);
+                break;
+            }
+            EventKind::Terminal(Terminal::Failed(error)) => return Err(error),
+            EventKind::Terminal(Terminal::Cancelled) => return Err(Error::Protocol),
+        }
+    }
+    assert!(matches!(
+        runtime
+            .prepare_turn(request(&" red".repeat(4200), 32))
+            .await,
+        Err(Error::Context)
+    ));
+    runtime.stop()
 }

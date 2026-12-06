@@ -1,5 +1,5 @@
 //! [INPUT]: Public storage operations, synthetic chats and isolated app-data directories.
-//! [OUTPUT]: Fixtures for schema compatibility, ownership, paging, privacy and deletion.
+//! [OUTPUT]: Fixtures for schema compatibility, ownership, paging, inference history, privacy and deletion.
 //! [POS]: These integration tests exercise the same store interface as the native host.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -7,6 +7,89 @@ use qevu_storage::*;
 use rusqlite::{params, Connection};
 use std::{env, fs, process::Command};
 use tempfile::tempdir;
+
+#[test]
+fn history_pages_include_partial_runs_and_inference_selects_recent_complete_pairs() {
+    let mut store = Store::temporary().unwrap();
+    let id = store.create_conversation("history").unwrap();
+    for turn in 0..MAX_PAGE {
+        let prompt = format!("question {turn}");
+        let run = store.start_run(id, &prompt, "fixture").unwrap();
+        let outcome = if turn == MAX_PAGE - 2 {
+            Outcome::Cancelled
+        } else {
+            Outcome::Completed
+        };
+        store
+            .finish_run(run.id, 0, &format!("answer {turn}"), outcome, None)
+            .unwrap();
+    }
+    let active = store.start_run(id, "pending", "fixture").unwrap();
+    store.append_partial(active.id, 0, "partial").unwrap();
+    let mut cursor = 0;
+    for size in [MAX_PAGE, MAX_PAGE, 2, 0] {
+        let page = store.history(id, cursor, MAX_PAGE).unwrap();
+        assert_eq!(page.len(), size as usize);
+        for message in page {
+            cursor += 1;
+            assert_eq!(message.ordinal, cursor);
+            if cursor % 2 == 1 {
+                assert!(message.run.is_none());
+            }
+            if cursor == i64::from(2 * MAX_PAGE + 2) {
+                assert_eq!(message.run, Some((active.id, RunState::Running)));
+                assert_eq!(message.content, "partial");
+            }
+        }
+    }
+    assert!(matches!(store.history(id, -1, 1), Err(Error::InvalidInput)));
+    let recent = store.recent_turns(id, 2).unwrap();
+    assert_eq!(recent.omitted, MAX_PAGE as usize - 1);
+    let expected: Vec<_> = [MAX_PAGE - 3, MAX_PAGE - 1]
+        .into_iter()
+        .map(|n| (format!("question {n}"), format!("answer {n}")))
+        .collect();
+    assert_eq!(recent.pairs, expected);
+    for limit in [0, MAX_PAGE + 1] {
+        assert!(matches!(
+            store.recent_turns(id, limit),
+            Err(Error::InvalidInput)
+        ));
+    }
+}
+
+#[test]
+fn durable_and_temporary_stores_reject_each_others_ids() {
+    let dir = tempdir().unwrap();
+    let mut durable = Store::open(&dir.path().join("chat.sqlite")).unwrap();
+    let mut temporary = Store::temporary().unwrap();
+    let saved = durable.create_conversation("saved").unwrap();
+    let private = temporary.create_conversation("private").unwrap();
+    for (store, own, foreign) in [
+        (&mut durable, saved, private),
+        (&mut temporary, private, saved),
+    ] {
+        assert_eq!(store.require_conversation(foreign), Err(Error::NotFound));
+        assert!(matches!(
+            store.recent_turns(foreign, 1),
+            Err(Error::NotFound)
+        ));
+        assert!(matches!(
+            store.start_run(foreign, "question", "fixture"),
+            Err(Error::NotFound)
+        ));
+        let list = store.conversations(None, MAX_PAGE).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, own);
+        assert!(store.recent_turns(own, 1).unwrap().pairs.is_empty());
+    }
+    let run = temporary.start_run(private, "question", "fixture").unwrap();
+    assert_eq!(durable.append_partial(run.id, 0, "x"), Err(Error::NotFound));
+    assert_eq!(
+        durable.finish_run(run.id, 0, "", Outcome::Completed, None),
+        Err(Error::NotFound)
+    );
+}
 
 #[test]
 fn live_owner_retains_run_and_restart_preserves_terminal_states() {
