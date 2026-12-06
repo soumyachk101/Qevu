@@ -6,6 +6,11 @@
   ],
   "permissions": [
     "allow-app-info",
+    "allow-chat-new",
+    "allow-chat-list",
+    "allow-chat-history",
+    "allow-chat-send",
+    "allow-chat-stop",
     "allow-model-list",
     "allow-model-download",
     "allow-model-import",

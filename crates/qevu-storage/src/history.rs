@@ -1,5 +1,5 @@
 //! [INPUT]: Store connection, UUIDs, bounded page sizes and a literal search phrase.
-//! [OUTPUT]: Conversation creation, recency pages, ordered message pages and deletion.
+//! [OUTPUT]: Conversation creation, recency pages, ordered messages, bounded inference history and deletion.
 //! [POS]: Durable search reads FTS5. Temporary search scans only the private memory database.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -8,6 +8,13 @@ use rusqlite::{params, Params, Row};
 
 /// Continue after the last returned (updated_at, id) pair, in descending order.
 pub type HistoryCursor = (i64, Uuid);
+
+pub struct RecentTurns {
+    /// Completed (user, assistant) pairs, oldest first.
+    pub pairs: Vec<(String, String)>,
+    /// Includes incomplete turns and completed turns outside the requested window.
+    pub omitted: usize,
+}
 
 impl Store {
     pub fn create_conversation(&mut self, title: &str) -> Result<Uuid> {
@@ -104,6 +111,48 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![id, after_ordinal, limit], message)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn require_conversation(&self, id: Uuid) -> Result<()> {
+        let exists: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if exists {
+            Ok(())
+        } else {
+            Err(Error::NotFound)
+        }
+    }
+
+    /// Read before starting the next run so that it does not count as omitted history.
+    pub fn recent_turns(&self, id: Uuid, limit: u32) -> Result<RecentTurns> {
+        validate_page(limit)?;
+        self.require_conversation(id)?;
+        // start_run appends two consecutive ordinals atomically; max uses the ordinal index.
+        let total: i64 = self.db.query_row(
+            "SELECT coalesce(max(ordinal), 0) / 2 FROM messages WHERE conversation_id=?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let mut stmt = self.db.prepare_cached(
+            "SELECT u.content, a.content FROM messages a
+             JOIN runs r ON r.message_id=a.id AND r.state='completed'
+             JOIN messages u ON u.conversation_id=a.conversation_id AND u.id=a.parent_id
+             WHERE a.conversation_id=?1 AND a.role='assistant' AND u.role='user'
+             ORDER BY a.ordinal DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![id, limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let mut pairs = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        pairs.reverse();
+        Ok(RecentTurns {
+            omitted: usize::try_from(total)
+                .map_err(|_| Error::Storage)?
+                .checked_sub(pairs.len())
+                .ok_or(Error::Storage)?,
+            pairs,
+        })
     }
 
     pub fn delete_conversation(&mut self, id: Uuid) -> Result<()> {

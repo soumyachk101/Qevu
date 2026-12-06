@@ -1,5 +1,5 @@
 //! [INPUT]: The native caller supplies a private app-data file or selects temporary storage.
-//! [OUTPUT]: Store opens and owns a conversation database and exposes typed operations.
+//! [OUTPUT]: Store owns a conversation database and returns typed history pages and recent turns.
 //! [POS]: Connection setup, migration and recovery precede access to history or runs.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -7,7 +7,7 @@ mod history;
 mod runs;
 mod types;
 
-pub use history::HistoryCursor;
+pub use history::{HistoryCursor, RecentTurns};
 pub use types::*;
 pub use uuid::Uuid;
 

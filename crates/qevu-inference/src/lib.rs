@@ -1,12 +1,14 @@
 //! [INPUT]: Host-selected native bundle and a model already verified by the model manager.
-//! [OUTPUT]: Runtime lifecycle, qualified profiles, bounded chat generations and terminal results.
+//! [OUTPUT]: Runtime lifecycle, qualified profiles, measured turn budgets, bounded chat generations and terminal results.
 //! [POS]: Private inference boundary. The desktop host owns one Runtime per application.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
+mod budget;
 mod process;
 mod stream;
 mod transport;
 
+pub use budget::TurnBudget;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -139,17 +141,23 @@ pub struct ChatRequest {
     pub max_tokens: u16,
 }
 
+const MAX_MESSAGES: usize = 64;
+const MAX_CONTENT_BYTES: usize = 65_536;
+const MAX_OUTPUT: u16 = 1024;
+
 impl ChatRequest {
     fn validate(&self) -> Result<(), Error> {
         if self.messages.is_empty()
-            || self.messages.len() > 64
-            || !(1..=1024).contains(&self.max_tokens)
+            || self.messages.len() > MAX_MESSAGES
+            || !(1..=MAX_OUTPUT).contains(&self.max_tokens)
         {
             return Err(Error::InvalidRequest);
         }
         let mut total = 0;
         for message in &self.messages {
-            if message.content.len() > 65536 - total || message.content.trim().is_empty() {
+            if message.content.len() > MAX_CONTENT_BYTES - total
+                || message.content.trim().is_empty()
+            {
                 return Err(Error::InvalidRequest);
             }
             total += message.content.len();
@@ -383,13 +391,30 @@ impl Runtime {
             .map_err(|_| Error::Timeout)?
     }
 
+    fn ready_profile(&mut self) -> Result<Profile, Error> {
+        match self.status() {
+            Status::Ready(profile) => Ok(profile),
+            Status::Failed(error) => Err(error),
+            Status::Generating(_, _) => Err(Error::Busy),
+            Status::Stopped => Err(Error::Stopped),
+        }
+    }
+
+    /// Retains an optional leading system message, complete recent user/assistant
+    /// pairs, and the final user message. Pass the returned request to generate.
+    pub async fn prepare_turn(
+        &mut self,
+        request: ChatRequest,
+    ) -> Result<(ChatRequest, TurnBudget), Error> {
+        self.ready_profile()?;
+        let session = self.session.as_ref().ok_or(Error::Stopped)?;
+        timeout(Duration::from_secs(30), budget::prepare(session, request))
+            .await
+            .map_err(|_| Error::Timeout)?
+    }
+
     pub fn generate(&mut self, request: ChatRequest) -> Result<Generation, Error> {
-        let profile = match self.status() {
-            Status::Ready(profile) => profile,
-            Status::Failed(error) => return Err(error),
-            Status::Generating(_, _) => return Err(Error::Busy),
-            Status::Stopped => return Err(Error::Stopped),
-        };
+        let profile = self.ready_profile()?;
         request.validate()?;
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = GenerationId(

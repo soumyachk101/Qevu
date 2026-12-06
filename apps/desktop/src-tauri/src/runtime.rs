@@ -107,7 +107,15 @@ pub(crate) async fn runtime_start(
         }
         runtime.stop().map_err(|error| error.to_string())?;
     }
-    let manager = models.manager.clone();
+    *current = Some(load(app, models.manager.clone(), Some(engine)).await?);
+    Ok(())
+}
+
+pub(crate) async fn load(
+    app: AppHandle,
+    manager: std::sync::Arc<qevu_models::ModelManager>,
+    engine: Option<Engine>,
+) -> Result<Session, String> {
     let (files, lease) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
         let lease = manager
             .lease(qevu_models::ArtifactId::Text)
@@ -117,21 +125,25 @@ pub(crate) async fn runtime_start(
     .await
     .map_err(|_| "resource worker failed")??;
     let mut runtime = Runtime::new(files);
-    let result = runtime
-        .start(Profile::Text4096(match engine {
-            Engine::Cpu => Backend::Cpu,
-            Engine::Metal => Backend::Metal,
-        }))
-        .await;
-    if result.is_ok() {
-        *current = Some(Session {
-            runtime,
-            _lease: lease,
-        });
-    } else {
-        *current = None;
+    let automatic = engine.is_none();
+    let backend = match engine {
+        Some(Engine::Metal) => Backend::Metal,
+        None if cfg!(all(target_os = "macos", target_arch = "aarch64")) => Backend::Metal,
+        _ => Backend::Cpu,
+    };
+    if let Err(err) = runtime.start(Profile::Text4096(backend)).await {
+        if !automatic || backend == Backend::Cpu {
+            return Err(err.to_string());
+        }
+        runtime
+            .restart(Profile::Text4096(Backend::Cpu))
+            .await
+            .map_err(|e| e.to_string())?;
     }
-    result.map_err(|error| error.to_string())
+    Ok(Session {
+        runtime,
+        _lease: lease,
+    })
 }
 
 #[tauri::command]

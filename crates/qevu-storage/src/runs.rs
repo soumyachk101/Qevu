@@ -46,6 +46,20 @@ impl Store {
             assistant_message_id: Uuid::new_v4(),
         };
         let ordinal = previous.map_or(0, |p| p.1);
+        if ordinal == 0 {
+            let title: String = prompt
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(60)
+                .collect();
+            tx.execute(
+                "UPDATE conversations SET title=?2 WHERE id=?1 AND title='New chat'",
+                params![conversation, title],
+            )?;
+        }
         tx.execute(
             "INSERT INTO messages(id,conversation_id,branch_id,parent_id,ordinal,role,content,created_at)
              VALUES(?1,?2,?2,?3,?4+1,'user',?5,?6),(?7,?2,?2,?1,?4+2,'assistant','',?6)",

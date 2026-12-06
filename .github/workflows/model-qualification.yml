@@ -14,6 +14,7 @@ on:
       - 'crates/qevu-models/**'
       - 'apps/desktop/src-tauri/src/models.rs'
       - 'apps/desktop/src-tauri/src/runtime.rs'
+      - 'apps/desktop/src-tauri/src/chat*.rs'
       - '.github/workflows/model-qualification.yml'
   push:
     branches: [main]
@@ -93,7 +94,7 @@ jobs:
           $inputs.server = Join-Path $resources $inventory.server
           $env:QEVU_INFERENCE_INPUTS = Join-Path $directory 'packaged-inputs.json'
           $inputs | ConvertTo-Json | Set-Content $env:QEVU_INFERENCE_INPUTS -Encoding utf8NoBOM
-          cargo test --release --locked -p qevu-inference --test real_smoke -- --ignored
+          cargo test --release --locked -p qevu-inference --test real_smoke -- --ignored --test-threads=1
 
       - name: Import real model and generate offline
         timeout-minutes: 15
@@ -106,6 +107,19 @@ jobs:
         env:
           QEVU_TEST_MODEL_DOWNLOAD: '1'
         run: cargo test --release --locked -p qevu-models --test real_install real_interrupted_https_resume -- --ignored
+
+      - name: Build the renderer for the native chat test
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+
+      - name: Generate two stored chat turns through the desktop coordinator
+        timeout-minutes: 25
+        run: |
+          $env:QEVU_INFERENCE_INPUTS = Join-Path $env:RUNNER_TEMP 'qualification/packaged-inputs.json'
+          cargo test --release --locked -p qevu-desktop real_stored_chat -- --ignored
 
       - name: Retain sanitized CPU result
         if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}

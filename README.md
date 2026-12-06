@@ -1,6 +1,6 @@
 # Qevu
 
-Qevu is a local-first desktop app foundation for Apple Silicon macOS and x64 Windows. A Tauri 2 window hosts a React and TypeScript interface built with Vite. The interface reads application metadata from Rust through typed IPC. The Rust host runs the bundled llama.cpp server on an authenticated loopback connection. The desktop chat interface is in development.
+Qevu is a local-first desktop app foundation for Apple Silicon macOS and x64 Windows. A Tauri 2 window hosts a React and TypeScript interface built with Vite. The interface reads application metadata from Rust through typed IPC. The Rust host runs the bundled llama.cpp server on an authenticated loopback connection. Choose **New conversation** after installing the text model. Replies stream locally and Escape stops generation. Temporary mode holds conversation content in memory. The qualified per-request context is 4,096 tokens, with no cumulative provider quota.
 
 ## Install a model
 
@@ -80,4 +80,4 @@ Hosted CI runs the CPU probe on both platforms. To collect separate Metal eviden
 node scripts/qualify-inference.mjs --inputs $inputs --backend metal --output (Join-Path $directory 'qualification-result-metal.json')
 ```
 
-Each result covers standalone text inference on the tested machine and backend. Chat integration in the desktop app is still pending. Google lists the model under Apache 2.0, and llama.cpp uses the MIT license. [Google model card](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/blob/675cff42a74c774d6cb76f76d8eacb49b48c9b93/README.md) · [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0) · [llama.cpp license](https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/LICENSE)
+Each result covers standalone text inference on the tested machine and backend. Google lists the model under Apache 2.0, and llama.cpp uses the MIT license. [Google model card](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/blob/675cff42a74c774d6cb76f76d8eacb49b48c9b93/README.md) · [Apache 2.0 license](https://www.apache.org/licenses/LICENSE-2.0) · [llama.cpp license](https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/LICENSE)
