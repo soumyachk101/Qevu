@@ -48,17 +48,39 @@
     }
   },
   "candidate_capabilities": {
-    "inputs": ["text", "image", "audio"],
+    "inputs": [
+      "text",
+      "image",
+      "audio"
+    ],
     "output": "text",
     "max_context_tokens": 131072,
-    "backends": {"darwin-arm64": ["CPU", "Metal"], "win32-x64": ["CPU"]},
+    "backends": {
+      "darwin-arm64": [
+        "CPU",
+        "Metal"
+      ],
+      "win32-x64": [
+        "CPU"
+      ]
+    },
     "template_source": "tokenizer.chat_template in the pinned text GGUF"
   },
   "tested_capabilities": {
-    "supported_modalities": [],
-    "supported_backends": [],
-    "verified_runtime_revision": null,
-    "max_context_tokens": null,
-    "template_version": null
+    "supported_modalities": [
+      "text"
+    ],
+    "supported_backends": {
+      "darwin-arm64": [
+        "CPU",
+        "Metal"
+      ],
+      "win32-x64": [
+        "CPU"
+      ]
+    },
+    "verified_runtime_revision": "b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+    "max_context_tokens": 4096,
+    "template_version": "603a42db292c25278e9b23d94c7abbe77453f13e26a053c43c5c2f900b4136f7"
   }
 }
