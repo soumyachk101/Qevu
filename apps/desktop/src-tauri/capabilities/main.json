@@ -1,0 +1,6 @@
+{
+  "identifier": "main-window",
+  "description": "Allows the local Qevu window to read the application name and version.",
+  "windows": ["main"],
+  "permissions": ["allow-app-info"]
+}

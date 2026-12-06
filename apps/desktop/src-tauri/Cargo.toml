@@ -1,0 +1,15 @@
+[package]
+name = "qevu-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.8.0"
+
+[dependencies]
+qevu-core = { path = "../../../crates/qevu-core" }
+tauri = "=2.13.0"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
