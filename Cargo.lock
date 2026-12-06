@@ -2522,6 +2522,7 @@ name = "qevu-desktop"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "libc",
  "qevu-core",
  "qevu-inference",
  "qevu-models",
@@ -2534,6 +2535,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

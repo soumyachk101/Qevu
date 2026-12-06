@@ -20,6 +20,16 @@ sha2 = "=0.11.3"
 qevu-core = { path = "../../../crates/qevu-core" }
 tauri = { version = "=2.13.0", features = [] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.191"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 

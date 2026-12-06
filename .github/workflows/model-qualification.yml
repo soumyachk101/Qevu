@@ -12,6 +12,7 @@ on:
       - 'scripts/**'
       - 'crates/qevu-inference/**'
       - 'crates/qevu-models/**'
+      - 'apps/desktop/src-tauri/src/memory_pressure.rs'
       - 'apps/desktop/src-tauri/src/models.rs'
       - 'apps/desktop/src-tauri/src/runtime.rs'
       - 'apps/desktop/src-tauri/src/chat*.rs'
@@ -62,7 +63,7 @@ jobs:
 
       - name: Test qualification tools
         timeout-minutes: 5
-        run: node --test scripts/provision-qualification.test.mjs scripts/qualify-inference.test.mjs
+        run: node --test scripts/provision-qualification.test.mjs scripts/qualify-inference.test.mjs scripts/benchmark-inference.test.mjs scripts/process-resources.test.mjs
 
       - name: Download and verify qualification inputs
         timeout-minutes: 25
@@ -80,6 +81,27 @@ jobs:
           $inputs = Join-Path $env:RUNNER_TEMP 'qualification/inputs.json'
           $result = Join-Path $env:RUNNER_TEMP 'qualification-result.json'
           node scripts/qualify-inference.mjs --inputs $inputs --backend cpu --output $result
+
+      - name: Measure CPU inference with the pinned inputs
+        id: benchmark
+        timeout-minutes: 25
+        run: |
+          $inputs = Join-Path $env:RUNNER_TEMP 'qualification/inputs.json'
+          node scripts/benchmark-inference.mjs --inputs $inputs --backend cpu --output (Join-Path $env:RUNNER_TEMP 'benchmark-4k') --deadline-ms 1200000
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content (Join-Path $env:RUNNER_TEMP 'benchmark-4k/benchmark-summary.json') -Raw | ConvertFrom-Json
+          if ($report.status -ne 'passed') { throw 'Default CPU benchmark was not completed' }
+
+      - name: Retain raw CPU trials and summaries
+        if: ${{ !cancelled() && (steps.benchmark.outcome == 'success' || steps.benchmark.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cpu-benchmark-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/benchmark-4k/benchmark-summary.json
+            ${{ runner.temp }}/benchmark-4k/benchmark-raw.csv
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Exercise packaged runtime through Rust
         timeout-minutes: 25

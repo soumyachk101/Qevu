@@ -361,3 +361,12 @@ it("collapses and reopens the sidebar, exposes accessible landmarks, and handles
 	});
 	expect(container.querySelector("#chat-sidebar-panel")).not.toBeNull();
 });
+
+it("keeps the draft available when native memory pressure blocks model loading", async () => {
+	await act(async () => root.render(<Chat />));
+	failure = "MemoryPressure";
+	await type("Keep this draft");
+	await key("Enter");
+	expect(composer().value).toBe("Keep this draft");
+	expect(container.textContent).toContain("Free some memory and try again.");
+});

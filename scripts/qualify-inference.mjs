@@ -10,7 +10,7 @@ import { readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promise
 import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { cancelledSlotRelease, reportedVersion, startServer } from './qualify-server.mjs';
+import { cancelledSlotRelease, probeModel, reportedVersion, startServer } from './qualify-server.mjs';
 import { ProbeError, readChatStream } from './qualify-stream.mjs';
 
 const manifest = JSON.parse(await readFile(new URL('../runtime/gemma-e2b.json', import.meta.url), 'utf8'));
@@ -31,7 +31,7 @@ async function digest(path, signal) {
 const fingerprint = value => createHash('sha256').update(value).digest('hex');
 
 async function generate(session, messages, maxTokens, measurements, cancel = false) {
-  const chat = { model: 'qevu-probe', messages, chat_template_kwargs: { enable_thinking: false } };
+  const chat = { model: probeModel, messages, chat_template_kwargs: { enable_thinking: false } };
   const { prompt } = await session.json('/apply-template', chat);
   requireGate(typeof prompt === 'string' && messages.every(m => prompt.includes(m.content.trim())),
     'template did not render the complete conversation');
