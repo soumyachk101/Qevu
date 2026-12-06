@@ -1,6 +1,6 @@
 // [INPUT]: Tauri package resources, verified models and the SQLite conversation store.
-// [OUTPUT]: Creates the main window and registers scoped history search, chat, model and runtime commands.
-// [POS]: Native entry point for the Qevu renderer.
+// [OUTPUT]: Creates the main window, starts idle model release, and registers scoped history search, chat, model and runtime commands.
+// [POS]: Native entry point for the Qevu renderer and managed runtime lifecycle.
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 #![cfg_attr(
@@ -48,6 +48,7 @@ fn main() {
             app.manage(models::Models::new(qevu_models::ModelManager::open(
                 &app.path().app_local_data_dir()?,
             )?));
+            runtime::spawn_idle_reaper(app.handle().clone());
             Ok(())
         })
         .manage(chat_run::Coordinator::default())

@@ -1,6 +1,6 @@
 //! [INPUT]: App-owned resource and model directories plus a qualified backend selection.
-//! [OUTPUT]: Start, stop and inspect the private inference session.
-//! [POS]: The native host owns the child; no runtime path, port or credential crosses IPC.
+//! [OUTPUT]: Start, stop, inspect and idle-release the private inference session.
+//! [POS]: The native host owns the child and its model lease; no runtime path, port or credential crosses IPC.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 use qevu_inference::{Backend, Profile, Resources, Runtime, Status};
@@ -9,15 +9,106 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
+
+pub(crate) const DEFAULT_IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
+const IDLE_REAPER_POLL: Duration = Duration::from_secs(60);
+static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct Session {
     pub runtime: Runtime,
     _lease: qevu_models::ReadLease,
+    id: u64,
+    last_activity: Instant,
+    generation_active: bool,
 }
 
 pub(crate) type ManagedRuntime = Mutex<Option<Session>>;
+
+impl Session {
+    fn new(runtime: Runtime, lease: qevu_models::ReadLease) -> Self {
+        Self {
+            runtime,
+            _lease: lease,
+            id: NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed),
+            last_activity: Instant::now(),
+            generation_active: false,
+        }
+    }
+
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(crate) fn begin_inference(&mut self) -> Result<(), &'static str> {
+        if self.generation_active || matches!(self.runtime.status(), Status::Generating(_, _)) {
+            return Err("runtime busy");
+        }
+        self.generation_active = true;
+        self.touch();
+        Ok(())
+    }
+
+    pub(crate) fn finish_inference(&mut self) {
+        self.generation_active = false;
+        self.touch();
+    }
+
+    pub(crate) fn touch(&mut self) {
+        self.last_activity = Instant::now();
+    }
+}
+
+fn idle_expired(last_activity: Instant, now: Instant, generation_active: bool) -> bool {
+    !generation_active && now.saturating_duration_since(last_activity) >= DEFAULT_IDLE_UNLOAD
+}
+
+pub(crate) async fn finish_generation(app: &AppHandle, session_id: u64) {
+    let state = app.state::<ManagedRuntime>();
+    let mut current = state.lock().await;
+    if let Some(session) = current.as_mut().filter(|session| session.id == session_id) {
+        session.finish_inference();
+    }
+}
+
+pub(crate) fn spawn_idle_reaper(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let (session_id, wake_at) = {
+                let state = app.state::<ManagedRuntime>();
+                let current = state.lock().await;
+                match current.as_ref() {
+                    Some(session) if !session.generation_active => {
+                        (session.id, session.last_activity + DEFAULT_IDLE_UNLOAD)
+                    }
+                    Some(session) => (session.id, Instant::now() + IDLE_REAPER_POLL),
+                    None => (0, Instant::now() + IDLE_REAPER_POLL),
+                }
+            };
+
+            tokio::time::sleep_until(tokio::time::Instant::from_std(wake_at)).await;
+
+            let state = app.state::<ManagedRuntime>();
+            let mut current = state.lock().await;
+            let should_unload = current.as_ref().is_some_and(|session| {
+                session.id == session_id
+                    && idle_expired(
+                        session.last_activity,
+                        Instant::now(),
+                        session.generation_active,
+                    )
+            });
+            if should_unload {
+                if let Some(mut session) = current.take() {
+                    let _ = session.runtime.stop();
+                }
+            }
+        }
+    });
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -160,10 +251,7 @@ pub(crate) async fn load(
             .await
             .map_err(|e| e.to_string())?;
     }
-    Ok(Session {
-        runtime,
-        _lease: lease,
-    })
+    Ok(Session::new(runtime, lease))
 }
 
 #[tauri::command]
@@ -188,4 +276,37 @@ pub(crate) async fn runtime_status(
         Some(Status::Generating(_, _)) => RuntimeState::Generating,
         Some(Status::Failed(_)) => RuntimeState::Failed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_expiration_uses_the_ten_minute_boundary() {
+        let started = Instant::now();
+        assert!(!idle_expired(
+            started,
+            started + DEFAULT_IDLE_UNLOAD - Duration::from_secs(1),
+            false,
+        ));
+        assert!(idle_expired(started, started + DEFAULT_IDLE_UNLOAD, false,));
+    }
+
+    #[test]
+    fn refreshed_activity_defers_expiration() {
+        let started = Instant::now();
+        let refreshed = started + DEFAULT_IDLE_UNLOAD - Duration::from_secs(1);
+        assert!(!idle_expired(
+            refreshed,
+            started + DEFAULT_IDLE_UNLOAD,
+            false,
+        ));
+    }
+
+    #[test]
+    fn active_generation_blocks_expiration_at_the_boundary() {
+        let started = Instant::now();
+        assert!(!idle_expired(started, started + DEFAULT_IDLE_UNLOAD, true,));
+    }
 }

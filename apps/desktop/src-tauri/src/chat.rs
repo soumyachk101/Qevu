@@ -1,6 +1,6 @@
 //! [INPUT]: Scoped conversation, user text, native runtime and a per-request channel.
 //! [OUTPUT]: Streams ordered, committed chat events and accepts run-specific cancellation.
-//! [POS]: Joins storage, token budgeting and inference inside the native host.
+//! [POS]: Joins storage, token budgeting and inference inside the native host, keeping the managed model resident through terminal delivery.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 use crate::{
@@ -39,20 +39,37 @@ pub(crate) async fn chat_send(
         *current =
             Some(runtime::load(app.clone(), app.state::<Models>().manager.clone(), None).await?);
     }
-    let runtime = &mut current.as_mut().ok_or("Model unavailable")?.runtime;
-    let task = start_turn(
-        runtime,
+    let session = current.as_mut().ok_or("Model unavailable")?;
+    session.begin_inference().map_err(str::to_owned)?;
+    let session_id = session.id();
+    let task = match start_turn(
+        &mut session.runtime,
         &app.state::<Coordinator>(),
         store,
         conversation,
         text,
         move |event| events.send(event).map_err(|_| ()),
     )
-    .await?;
+    .await
+    {
+        Ok(task) => task,
+        Err(error) => {
+            session.finish_inference();
+            return Err(error);
+        }
+    };
     drop(current);
-    task.await
-        .map_err(|_| "Generation worker stopped")?
-        .map_err(|e| format!("{e:?}"))
+    let app_for_completion = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = match task.await {
+            Ok(result) => result.map_err(|e| format!("{e:?}")),
+            Err(_) => Err("Generation worker stopped".to_owned()),
+        };
+        runtime::finish_generation(&app_for_completion, session_id).await;
+        result
+    })
+    .await
+    .map_err(|_| "Generation worker stopped")?
 }
 
 async fn start_turn(
@@ -111,10 +128,14 @@ pub(crate) async fn chat_stop(app: AppHandle, run_id: String) -> Result<(), Stri
     let state = app.state::<ManagedRuntime>();
     let mut current = state.lock().await;
     let session = current.as_mut().ok_or("Stale run")?;
-    app.state::<Coordinator>()
+    let result = app
+        .state::<Coordinator>()
         .stop(id, &mut session.runtime)
-        .await
-        .map_err(|e| format!("{e:?}"))
+        .await;
+    if result.is_ok() {
+        session.touch();
+    }
+    result.map_err(|e| format!("{e:?}"))
 }
 
 #[cfg(test)]
