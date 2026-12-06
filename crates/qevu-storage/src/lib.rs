@@ -1,13 +1,17 @@
 //! [INPUT]: The native caller supplies a private app-data file or selects temporary storage.
-//! [OUTPUT]: Store owns a conversation database and returns typed history pages and recent turns.
+//! [OUTPUT]: Store provides history, approved facts and source-backed summaries.
 //! [POS]: Connection setup, migration and recovery precede access to history or runs.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 mod history;
+mod memory;
 mod runs;
 mod types;
 
-pub use history::{HistoryCursor, RecentTurns};
+pub use history::{CompletedTurn, HistoryCursor, RecentTurns};
+pub use memory::{
+    detect_contradictions, strip_hidden_reasoning, MemoryContradiction, MemoryFact, StoredSummary,
+};
 pub use types::*;
 pub use uuid::Uuid;
 
@@ -21,6 +25,7 @@ use std::time::Duration;
 
 const BASE: &str = include_str!("../migrations/001-conversations.sql");
 const SEARCH: &str = include_str!("../migrations/002-search.sql");
+const MEMORY: &str = include_str!("../migrations/003-memory.sql");
 
 fn is_link_or_reparse(meta: &Metadata) -> bool {
     #[cfg(windows)]
@@ -139,7 +144,7 @@ impl Store {
         // Acquire it before inspecting the version or reconciling abandoned runs.
         let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !(0..=2).contains(&version) {
+        if !(0..=3).contains(&version) {
             return Err(Error::UnsupportedSchema);
         }
         if version == 0 {
@@ -152,6 +157,15 @@ impl Store {
             }
             tx.execute_batch(BASE)?;
         } else {
+            let ledger: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table'
+                 AND name='schema_migrations')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !ledger {
+                return Err(Error::UnsupportedSchema);
+            }
             let recorded: i64 =
                 tx.query_row("SELECT max(version) FROM schema_migrations", [], |row| {
                     row.get(0)
@@ -162,6 +176,9 @@ impl Store {
         }
         if !temporary && version < 2 {
             tx.execute_batch(SEARCH)?;
+        }
+        if !temporary && version < 3 {
+            tx.execute_batch(MEMORY)?;
         }
         tx.commit()?;
         let (pragma, expected) = if temporary {

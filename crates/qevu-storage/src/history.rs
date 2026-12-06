@@ -16,6 +16,13 @@ pub struct RecentTurns {
     pub omitted: usize,
 }
 
+pub struct CompletedTurn {
+    pub user_ordinal: i64,
+    pub user: String,
+    pub assistant_ordinal: i64,
+    pub assistant: String,
+}
+
 impl Store {
     pub fn create_conversation(&mut self, title: &str) -> Result<Uuid> {
         validate_text(title, 256)?;
@@ -153,6 +160,36 @@ impl Store {
                 .ok_or(Error::Storage)?,
             pairs,
         })
+    }
+
+    /// Returns up to 2048 completed consecutive (user, assistant) turns in chronological order,
+    /// along with the next available ordinal for a new user turn.
+    pub fn completed_turns(&self, id: Uuid) -> Result<(Vec<CompletedTurn>, i64)> {
+        self.require_conversation(id)?;
+        let next_ordinal: i64 = self.db.query_row(
+            "SELECT coalesce(max(ordinal), 0) + 1 FROM messages WHERE conversation_id=?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let mut stmt = self.db.prepare_cached(
+            "SELECT u.ordinal, u.content, a.ordinal, a.content FROM messages a
+             JOIN runs r ON r.message_id=a.id AND r.state='completed'
+             JOIN messages u ON u.conversation_id=a.conversation_id AND u.id=a.parent_id
+             WHERE a.conversation_id=?1 AND a.role='assistant' AND u.role='user'
+               AND a.ordinal=u.ordinal+1 AND trim(u.content)!='' AND trim(a.content)!=''
+             ORDER BY a.ordinal DESC LIMIT 2048",
+        )?;
+        let rows = stmt.query_map([id], |row| {
+            Ok(CompletedTurn {
+                user_ordinal: row.get(0)?,
+                user: row.get(1)?,
+                assistant_ordinal: row.get(2)?,
+                assistant: row.get(3)?,
+            })
+        })?;
+        let mut turns = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        turns.reverse();
+        Ok((turns, next_ordinal))
     }
 
     pub fn delete_conversation(&mut self, id: Uuid) -> Result<()> {
