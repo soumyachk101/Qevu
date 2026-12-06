@@ -26,8 +26,28 @@
     }
   },
   "bundle": {
-    "active": false,
-    "resources": { "gen/runtime/": "runtime/" },
-    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"]
+    "active": true,
+    "publisher": "Qevu",
+    "shortDescription": "Local-first desktop AI companion",
+    "category": "Productivity",
+    "resources": {
+      "gen/runtime/": "runtime/",
+      "../../../runtime/LICENSE-llama": "notices/LICENSE-llama",
+      "../../../THIRD_PARTY_NOTICES.md": "notices/THIRD_PARTY_NOTICES.md"
+    },
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
+    "macOS": {
+      "infoPlist": "Info.plist",
+      "signingIdentity": null
+    },
+    "windows": {
+      "allowDowngrades": false,
+      "wix": {
+        "upgradeCode": "b7de7836-f656-5231-9faf-05104cb6b6d1"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }
