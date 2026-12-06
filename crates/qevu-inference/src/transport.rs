@@ -4,6 +4,7 @@
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 use crate::budget::{TurnBudget, CONTEXT_TOKENS};
+use crate::media::PreparedImage;
 use crate::process::Process;
 use crate::stream::Decoder;
 use crate::{ChatRequest, Completion, Error};
@@ -31,6 +32,7 @@ pub(crate) struct Session {
     pub key: String,
     pub alias: String,
     pub process: Arc<Process>,
+    pub vision_supported: bool,
 }
 
 struct Connection(JoinHandle<()>);
@@ -117,7 +119,11 @@ impl Session {
         serde_json::from_slice(&bytes).map_err(|_| Error::Protocol)
     }
 
-    pub(crate) async fn identity(&self, model: &Path) -> Result<(), Error> {
+    pub(crate) async fn identity(
+        &mut self,
+        model: &Path,
+        has_projector: bool,
+    ) -> Result<(), Error> {
         let denial = self
             .open("/tokenize", Some(json!({"content":"probe"})), false)
             .await?;
@@ -143,6 +149,7 @@ impl Session {
         {
             return Err(Error::Identity);
         }
+        self.vision_supported = has_projector && props["modalities"]["vision"] == json!(true);
         self.health().await
     }
 
@@ -177,12 +184,13 @@ impl Session {
         u32::try_from(tokens.len()).map_err(|_| Error::Limit)
     }
 
-    pub(crate) async fn generate(
+    pub(crate) async fn generate_with_images(
         &self,
         request: ChatRequest,
+        images: Vec<PreparedImage>,
         tx: mpsc::Sender<String>,
     ) -> Result<Completion, Error> {
-        let mut chat = self.chat(&request.messages);
+        let mut chat = build_chat_payload(&self.alias, &request, &images, self.vision_supported)?;
         let prompt_tokens = self.prompt_tokens(&chat).await?;
         TurnBudget::measured(prompt_tokens, request.max_tokens, 0)?;
         chat["stream"] = json!(true);
@@ -215,11 +223,49 @@ impl Session {
     }
 }
 
+fn build_chat_payload(
+    alias: &str,
+    request: &ChatRequest,
+    images: &[PreparedImage],
+    vision_supported: bool,
+) -> Result<Value, Error> {
+    if !images.is_empty() && !vision_supported {
+        return Err(Error::Unsupported);
+    }
+    let messages = if images.is_empty() {
+        serde_json::to_value(&request.messages).map_err(|_| Error::Protocol)?
+    } else {
+        let mut serialized: Vec<Value> = request
+            .messages
+            .iter()
+            .map(|m| json!({ "role": m.role, "content": m.content }))
+            .collect();
+        let Some(last) = serialized.last_mut() else {
+            return Err(Error::InvalidRequest);
+        };
+        let text = last["content"].as_str().unwrap_or_default().to_owned();
+        let mut parts = vec![json!({ "type": "text", "text": text })];
+        for image in images {
+            parts.push(json!({
+                "type": "image_url",
+                "image_url": { "url": image.data_url }
+            }));
+        }
+        last["content"] = Value::Array(parts);
+        Value::Array(serialized)
+    };
+    Ok(json!({
+        "model": alias,
+        "messages": messages,
+        "chat_template_kwargs": { "enable_thinking": false }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::process::tests::spawn_sleeping_child;
-    use crate::Message;
+    use crate::{Message, Role};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
@@ -311,14 +357,15 @@ mod tests {
             .await;
         });
 
-        let session = Session {
+        let mut session = Session {
             port,
             key: "secret-bearer-token".into(),
             alias: "qevu-test".into(),
             process: spawn_sleeping_child(),
+            vision_supported: false,
         };
         let err = session
-            .identity(Path::new("/tmp/model.gguf"))
+            .identity(Path::new("/tmp/model.gguf"), false)
             .await
             .unwrap_err();
         assert_eq!(err, Error::Authentication);
@@ -361,13 +408,14 @@ mod tests {
                 write_http_response(&mut s2, "200 OK", "application/json", &props.to_string())
                     .await;
             });
-            let session = Session {
+            let mut session = Session {
                 port,
                 key: "secret-bearer-token".into(),
                 alias: "qevu-test".into(),
                 process: spawn_sleeping_child(),
+                vision_supported: false,
             };
-            let err = session.identity(model).await.unwrap_err();
+            let err = session.identity(model, false).await.unwrap_err();
             assert_eq!(err, Error::Identity);
             let _ = session.process.stop();
             server.await.unwrap();
@@ -427,10 +475,11 @@ mod tests {
             key: key.into(),
             alias: "qevu-test".into(),
             process: process.clone(),
+            vision_supported: false,
         };
         let (tx, mut rx) = mpsc::channel(8);
         let completion = session
-            .generate(
+            .generate_with_images(
                 ChatRequest {
                     messages: vec![Message {
                         role: crate::Role::User,
@@ -438,6 +487,7 @@ mod tests {
                     }],
                     max_tokens: 16,
                 },
+                Vec::new(),
                 tx,
             )
             .await
@@ -482,11 +532,12 @@ mod tests {
             key: "k".into(),
             alias: "qevu-test".into(),
             process: spawn_sleeping_child(),
+            vision_supported: false,
         };
         for _ in 0..2 {
             let (tx, _rx) = mpsc::channel(4);
             let err = session
-                .generate(
+                .generate_with_images(
                     ChatRequest {
                         messages: vec![Message {
                             role: crate::Role::User,
@@ -494,6 +545,7 @@ mod tests {
                         }],
                         max_tokens: 16,
                     },
+                    Vec::new(),
                     tx,
                 )
                 .await
@@ -502,5 +554,34 @@ mod tests {
         }
         let _ = session.process.stop();
         server.await.unwrap();
+    }
+
+    #[test]
+    fn multimodal_payload_refuses_when_vision_unsupported_and_serializes_when_supported() {
+        let request = ChatRequest {
+            messages: vec![crate::Message {
+                role: Role::User,
+                content: "Describe this image".into(),
+            }],
+            max_tokens: 128,
+        };
+        let img = PreparedImage {
+            width: 2,
+            height: 2,
+            data_url: "data:image/png;base64,AAAA".into(),
+            preview_width: 2,
+            preview_height: 2,
+            preview_rgba: vec![0; 16],
+        };
+        assert_eq!(
+            build_chat_payload("qevu-test", &request, std::slice::from_ref(&img), false),
+            Err(Error::Unsupported)
+        );
+        let payload = build_chat_payload("qevu-test", &request, &[img], true).unwrap();
+        assert_eq!(payload["messages"][0]["content"][0]["type"], "text");
+        assert_eq!(
+            payload["messages"][0]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,AAAA"
+        );
     }
 }

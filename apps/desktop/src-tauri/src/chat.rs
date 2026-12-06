@@ -6,16 +6,21 @@
 use crate::{
     chat_run::{ChatEvent, Coordinator, RetrievalAttachment, RunError, SharedStore},
     conversations::Conversations,
+    media::StagedImages,
     memory,
     models::Models,
     projects::Projects,
     runtime::{self, ManagedRuntime},
 };
-use qevu_inference::{ChatRequest, Message, Role, Runtime, Status};
+use qevu_inference::{ChatRequest, Message, PreparedImage, Role, Runtime, Status};
 use qevu_retrieval::{build_grounded_context, EvidenceStatus, RetrievalConfig};
 use qevu_storage::Uuid;
 use tauri::{ipc::Channel, AppHandle, Manager};
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri command parameters map flat IPC arguments"
+)]
 #[tauri::command]
 pub(crate) async fn chat_send(
     app: AppHandle,
@@ -23,6 +28,7 @@ pub(crate) async fn chat_send(
     conversation_id: String,
     text: String,
     branch_id: Option<String>,
+    image_ids: Option<Vec<String>>,
     events: Channel<ChatEvent>,
     project_id: Option<String>,
 ) -> Result<(), String> {
@@ -66,6 +72,7 @@ pub(crate) async fn chat_send(
         }
         _ => conversation,
     };
+    let image_ids = image_ids.unwrap_or_default();
     let state = app.state::<ManagedRuntime>();
     let mut current = state.try_lock().map_err(|_| "Runtime busy")?;
     let store = app.state::<Conversations>().selected(temporary).clone();
@@ -78,6 +85,14 @@ pub(crate) async fn chat_send(
             Some(runtime::load(app.clone(), app.state::<Models>().manager.clone(), None).await?);
     }
     let session = current.as_mut().ok_or("Model unavailable")?;
+    if !image_ids.is_empty() && !session.runtime.supports_vision() {
+        return Err("VisionUnsupported".into());
+    }
+    let images = if image_ids.is_empty() {
+        Vec::new()
+    } else {
+        app.state::<StagedImages>().take_many(&image_ids)?
+    };
     session.begin_inference().map_err(str::to_owned)?;
     let session_id = session.id();
     let task = match start_turn(
@@ -90,6 +105,7 @@ pub(crate) async fn chat_send(
             branch,
             text,
             retrieval,
+            images,
         },
         move |event| events.send(event).map_err(|_| ()),
     )
@@ -121,6 +137,7 @@ struct TurnInput {
     branch: Uuid,
     text: String,
     retrieval: Option<(String, RetrievalAttachment)>,
+    images: Vec<PreparedImage>,
 }
 
 async fn start_turn(
@@ -136,6 +153,7 @@ async fn start_turn(
         branch,
         text,
         retrieval,
+        images,
     } = input;
     let (rag_prompt, attachment) = match retrieval {
         Some((system_prompt, attachment)) => (Some(system_prompt), Some(attachment)),
@@ -236,7 +254,12 @@ async fn start_turn(
             .saturating_add(budget.omitted_turns as usize),
     )
     .unwrap_or(u32::MAX);
-    let generation = runtime.generate(request).map_err(|e| e.to_string())?;
+    let generation = if images.is_empty() {
+        runtime.generate(request)
+    } else {
+        runtime.generate_multimodal(request, images)
+    }
+    .map_err(|e| e.to_string())?;
     coordinator
         .start(
             generation,
@@ -345,6 +368,7 @@ mod tests {
                     branch: id,
                     text: prompt.into(),
                     retrieval: None,
+                    images: Vec::new(),
                 },
                 move |e| {
                     out.lock().unwrap().push(serde_json::to_value(e).unwrap());

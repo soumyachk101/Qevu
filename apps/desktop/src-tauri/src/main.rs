@@ -13,6 +13,7 @@ mod chat;
 mod chat_run;
 mod conversation_search;
 mod conversations;
+mod media;
 mod memory;
 mod memory_pressure;
 mod models;
@@ -56,6 +57,7 @@ fn main() {
             Ok(())
         })
         .manage(chat_run::Coordinator::default())
+        .manage(media::StagedImages::default())
         .manage(projects::Projects::default())
         .manage(runtime::ManagedRuntime::default())
         .manage(tools::ToolsState::default())
@@ -74,6 +76,8 @@ fn main() {
             branches_backup::backup_restore,
             chat::chat_send,
             chat::chat_stop,
+            media::image_pick_and_prepare,
+            media::image_discard,
             memory::memory_enabled,
             memory::memory_set_enabled,
             memory::memory_list,
@@ -96,6 +100,7 @@ fn main() {
             runtime::runtime_start,
             runtime::runtime_stop,
             runtime::runtime_status,
+            runtime::vision_capabilities,
             tools::tools_list,
             tools::tools_selected_files,
             tools::tools_select_file,
