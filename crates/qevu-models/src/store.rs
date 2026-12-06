@@ -186,6 +186,7 @@ pub(super) fn promote(from: &Path, to: &Path) -> Result<()> {
 }
 
 pub(super) fn root(app_data: &Path) -> Result<PathBuf> {
+    directories(app_data, true)?;
     let dir = app_data.join("models");
     directories(&dir, true)?;
     Ok(dir)

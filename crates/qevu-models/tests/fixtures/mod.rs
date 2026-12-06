@@ -313,8 +313,12 @@ fn space_and_destination_boundaries() {
 #[test]
 fn prevents_escape_and_aliases() {
     let f = Fixture::new();
+    // Joining a verbatim Windows path normalizes parent components before the call.
+    let mut traversal = f.root.as_os_str().to_owned();
+    let slash = std::path::MAIN_SEPARATOR;
+    traversal.push(format!("{slash}models{slash}.."));
     assert!(matches!(
-        ModelManager::open(&f.root.join("models/..")),
+        ModelManager::open(Path::new(&traversal)),
         Err(Error::UnsafePath)
     ));
     let outside = f.root.join("outside");
