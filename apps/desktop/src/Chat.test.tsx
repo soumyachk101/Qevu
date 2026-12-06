@@ -317,7 +317,6 @@ it("opens a search match outside the recent list and retains it after a send", a
 	);
 });
 
-<<<<<<< HEAD
 it("collapses and reopens the sidebar, exposes accessible landmarks, and handles Cmd/Ctrl+N and Shift+Enter", async () => {
 	await act(async () => root.render(<Chat />));
 	const sidebar = container.querySelector("#chat-sidebar-panel");
