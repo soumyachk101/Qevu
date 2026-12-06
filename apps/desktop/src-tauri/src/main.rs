@@ -14,6 +14,8 @@ mod conversation_search;
 mod conversations;
 mod models;
 mod runtime;
+#[cfg(test)]
+mod security_audit;
 
 use qevu_core::AppInfo;
 use qevu_storage::Store;

@@ -118,3 +118,74 @@ it("preserves oversized messages as plain text", async () => {
 	expect(container.textContent).toBe(oversized);
 	expect(container.querySelector("li")).toBeNull();
 });
+
+it("neutralizes adversarial XSS payloads, unsafe link schemes, and raw HTML across contexts", async () => {
+	const refId = "xss";
+	const colon = String.fromCharCode(58);
+	const refPayload = [
+		`[RefLink][${refId}]`,
+		"",
+		`[${refId}]${colon} javascript${colon}alert(1)`,
+	].join("\n");
+	const payloads = [
+		"[Click](javascript:alert(1))",
+		"[Mixed](JaVaScRiPt:alert(document.cookie))",
+		"[DataHTML](data:text/html,<script>alert(1)</script>)",
+		"![SVG](data:image/svg+xml;base64," + "PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+)",
+		"[VB](vbscript:msgbox(1))",
+		"[LocalFile](file:///etc/passwd)",
+		refPayload,
+		"<javascript:alert(1)>",
+		"<https://example.invalid/autolink>",
+		"<script>alert(1)</script>",
+		'<svg onload="alert(1)"><circle r="5"/></svg>',
+		'<a href="javascript:alert(1)" onclick="alert(2)">raw anchor</a>',
+		'<form action="https://example.invalid"><input name="leak" /></form>',
+		"<style>body{display:none}</style>",
+		'<meta http-equiv="refresh" content="0;url=https://example.invalid">',
+		"> # [Quoted](javascript:alert(1)) <img src=x onerror=alert(1)>",
+		"- **![img](data:text/html,xss)**",
+		'```<script>alert(1)</script>\nconst safe = "ok";\n```',
+	];
+	await show(payloads.join("\n\n"));
+
+	const forbiddenTags = new Set([
+		"A",
+		"IMG",
+		"SCRIPT",
+		"IFRAME",
+		"SVG",
+		"OBJECT",
+		"EMBED",
+		"FORM",
+		"INPUT",
+		"STYLE",
+		"LINK",
+		"META",
+		"BASE",
+	]);
+	const forbiddenAttrs = new Set([
+		"href",
+		"src",
+		"action",
+		"formaction",
+		"style",
+	]);
+	for (const element of container.querySelectorAll("*")) {
+		expect(forbiddenTags.has(element.tagName)).toBe(false);
+		for (const attr of element.getAttributeNames()) {
+			expect(forbiddenAttrs.has(attr.toLowerCase())).toBe(false);
+			expect(attr.toLowerCase().startsWith("on")).toBe(false);
+		}
+	}
+	expect(container.textContent).toContain("Click (javascript:alert(1))");
+	expect(container.textContent).toContain(
+		"DataHTML (data:text/html,<script>alert(1)</script>)",
+	);
+	expect(container.textContent).toContain("SVG (data:image/svg+xml;base64,");
+	expect(container.textContent).toContain("<script>alert(1)</script>");
+	expect(container.textContent).toContain('<svg onload="alert(1)">');
+	expect(container.querySelector("pre code")?.textContent).toBe(
+		'const safe = "ok";\n',
+	);
+});

@@ -12,8 +12,9 @@ pub use budget::TurnBudget;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fmt;
+use std::fs::{self, Metadata};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -70,19 +71,57 @@ pub struct Resources {
     model: PathBuf,
 }
 
+fn is_link_or_reparse(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn has_parent_segment(path: &Path) -> bool {
+    path.as_os_str()
+        .to_string_lossy()
+        .split(['/', '\\'])
+        .any(|seg| seg == "..")
+        || path.components().any(|c| c == Component::ParentDir)
+}
+
+fn reject_parent_or_link(path: &Path, expect_dir: bool) -> Result<(), Error> {
+    if !path.is_absolute() || has_parent_segment(path) {
+        return Err(Error::Resource);
+    }
+    let meta = fs::symlink_metadata(path).map_err(|_| Error::Resource)?;
+    if is_link_or_reparse(&meta) {
+        return Err(Error::Resource);
+    }
+    if expect_dir && !meta.is_dir() {
+        return Err(Error::Resource);
+    }
+    if !expect_dir && !meta.is_file() {
+        return Err(Error::Resource);
+    }
+    Ok(())
+}
+
 impl Resources {
     /// Both paths must be native-host selections in trusted storage. The caller owns
     /// model digest verification and bundle integrity (including all sibling libraries).
     pub fn new(runtime_dir: &Path, verified_model: &Path) -> Result<Self, Error> {
-        if !runtime_dir.is_absolute() || !verified_model.is_absolute() {
-            return Err(Error::Resource);
-        }
+        reject_parent_or_link(runtime_dir, true)?;
+        reject_parent_or_link(verified_model, false)?;
         let dir = runtime_dir.canonicalize().map_err(|_| Error::Resource)?;
         let name = if cfg!(windows) {
             "llama-server.exe"
         } else {
             "llama-server"
         };
+        let server_entry = runtime_dir.join(name);
+        reject_parent_or_link(&server_entry, false)?;
         let server = dir.join(name).canonicalize().map_err(|_| Error::Resource)?;
         let model = verified_model.canonicalize().map_err(|_| Error::Resource)?;
         if server.parent() != Some(dir.as_path())
@@ -561,5 +600,107 @@ mod tests {
         let end = stream.next().await.unwrap();
         assert!(matches!(end.kind, EventKind::Terminal(Terminal::Cancelled)));
         assert!(stream.next().await.is_none());
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(1);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("qevu-inf-{label}-{}-{n}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resources_rejects_relative_traversal_and_symlinks() {
+        let dir = TempDir::new("resources");
+        let rt = dir.0.join("runtime");
+        fs::create_dir(&rt).unwrap();
+        let server_name = if cfg!(windows) {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        };
+        let server = rt.join(server_name);
+        fs::write(&server, b"stub").unwrap();
+        let model = dir.0.join("model.gguf");
+        let f = fs::File::create(&model).unwrap();
+        f.set_len(3_349_516_256).unwrap();
+        drop(f);
+
+        assert!(Resources::new(&rt, &model).is_ok());
+        assert!(matches!(
+            Resources::new(Path::new("relative"), &model),
+            Err(Error::Resource)
+        ));
+        assert!(matches!(
+            Resources::new(&rt, Path::new("model.gguf")),
+            Err(Error::Resource)
+        ));
+        assert!(matches!(
+            Resources::new(&dir.0.join("runtime/../runtime"), &model),
+            Err(Error::Resource)
+        ));
+        assert!(matches!(
+            Resources::new(&rt, &dir.0.join("sub/../model.gguf")),
+            Err(Error::Resource)
+        ));
+
+        #[cfg(unix)]
+        {
+            let sym_rt = dir.0.join("sym_runtime");
+            std::os::unix::fs::symlink(&rt, &sym_rt).unwrap();
+            assert!(matches!(
+                Resources::new(&sym_rt, &model),
+                Err(Error::Resource)
+            ));
+
+            let sym_model = dir.0.join("sym_model.gguf");
+            std::os::unix::fs::symlink(&model, &sym_model).unwrap();
+            assert!(matches!(
+                Resources::new(&rt, &sym_model),
+                Err(Error::Resource)
+            ));
+
+            let rt2 = dir.0.join("runtime2");
+            fs::create_dir(&rt2).unwrap();
+            std::os::unix::fs::symlink(&server, rt2.join(server_name)).unwrap();
+            assert!(matches!(Resources::new(&rt2, &model), Err(Error::Resource)));
+        }
+    }
+
+    #[test]
+    fn error_formatting_never_leaks_canary_prompts_or_secrets() {
+        let canary_prompt = "QEVU_CANARY_PROMPT_918273";
+        let req = ChatRequest {
+            messages: vec![Message {
+                role: Role::User,
+                content: "   ".into(),
+            }],
+            max_tokens: 32,
+        };
+        let err = req.validate().unwrap_err();
+        assert!(!format!("{err} {err:?}").contains(canary_prompt));
+
+        let oversized = ChatRequest {
+            messages: vec![Message {
+                role: Role::User,
+                content: format!("{canary_prompt}{}", "x".repeat(MAX_CONTENT_BYTES)),
+            }],
+            max_tokens: 32,
+        };
+        let err = oversized.validate().unwrap_err();
+        let rendered = format!("{err} {err:?}");
+        assert!(!rendered.contains(canary_prompt));
     }
 }
