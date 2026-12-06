@@ -14,6 +14,7 @@ import type { Project } from "./lib/ipc/projects";
 import { ModelManager, type TextModelStatus } from "./ModelManager";
 import { type CitationTarget, Projects } from "./Projects";
 import { ToolsPanel } from "./ToolsPanel";
+import { VoicePanel } from "./VoicePanel";
 
 type State =
 	| { kind: "loading" }
@@ -107,6 +108,10 @@ export function App() {
 				<BackupPanel
 					onRestored={() => setWorkspaceRevision((value) => value + 1)}
 				/>
+			</details>
+			<details className="voice-panel">
+				<summary>Voice (offline)</summary>
+				<VoicePanel />
 			</details>
 			<output>
 				{state.kind === "loading" && "Reading desktop version…"}

@@ -22,6 +22,7 @@ mod runtime;
 #[cfg(test)]
 mod security_audit;
 mod tools;
+mod voice;
 
 use qevu_core::AppInfo;
 use qevu_storage::Store;
@@ -61,6 +62,7 @@ fn main() {
         .manage(projects::Projects::default())
         .manage(runtime::ManagedRuntime::default())
         .manage(tools::ToolsState::default())
+        .manage(voice::VoiceSession::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             conversations::chat_new,
@@ -106,7 +108,12 @@ fn main() {
             tools::tools_select_file,
             tools::tools_revoke_file,
             tools::tools_preview,
-            tools::tools_execute
+            tools::tools_execute,
+            voice::voice_capabilities,
+            voice::voice_start_recording,
+            voice::voice_stop_recording,
+            voice::voice_cancel_recording,
+            voice::voice_speak_text
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Qevu desktop")

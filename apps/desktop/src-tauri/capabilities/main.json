@@ -49,6 +49,11 @@
     "allow-tools-select-file",
     "allow-tools-revoke-file",
     "allow-tools-preview",
-    "allow-tools-execute"
+    "allow-tools-execute",
+    "allow-voice-capabilities",
+    "allow-voice-start-recording",
+    "allow-voice-stop-recording",
+    "allow-voice-cancel-recording",
+    "allow-voice-speak-text"
   ]
 }

@@ -50,6 +50,11 @@ fn main() {
         "tools_revoke_file",
         "tools_preview",
         "tools_execute",
+        "voice_capabilities",
+        "voice_start_recording",
+        "voice_stop_recording",
+        "voice_cancel_recording",
+        "voice_speak_text",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to prepare Qevu desktop resources");
