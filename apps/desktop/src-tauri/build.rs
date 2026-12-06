@@ -1,10 +1,15 @@
 // [INPUT]: Tauri build configuration and the application command list.
-// [OUTPUT]: Emits desktop resources and the app_info command permissions.
+// [OUTPUT]: Emits desktop resources and metadata and inference command permissions.
 // [POS]: Connects the host command to the main window's capability.
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 fn main() {
-    let manifest = tauri_build::AppManifest::new().commands(&["app_info"]);
+    let manifest = tauri_build::AppManifest::new().commands(&[
+        "app_info",
+        "runtime_start",
+        "runtime_stop",
+        "runtime_status",
+    ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to prepare Qevu desktop resources");
 }

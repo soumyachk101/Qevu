@@ -1,0 +1,17 @@
+[package]
+name = "qevu-inference"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bytes = "=1.12.2"
+getrandom = "=0.4.3"
+hex = "=0.4.3"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.0", features = ["client", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+sha2 = "=0.11.3"
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt", "sync", "time"] }

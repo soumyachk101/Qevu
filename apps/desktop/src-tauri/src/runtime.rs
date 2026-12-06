@@ -1,0 +1,147 @@
+//! [INPUT]: App-owned resource and model directories plus a qualified backend selection.
+//! [OUTPUT]: Start, stop and inspect the private inference session.
+//! [POS]: The native host owns the child; no runtime path, port or credential crosses IPC.
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
+
+use qevu_inference::{Backend, Profile, Resources, Runtime, Status};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+use tauri::{AppHandle, Manager, State};
+use tokio::sync::Mutex;
+
+pub(crate) type ManagedRuntime = Mutex<Option<Runtime>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Engine {
+    Cpu,
+    Metal,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RuntimeState {
+    Stopped,
+    Ready,
+    Generating,
+    Failed,
+}
+
+#[derive(Deserialize)]
+struct Inventory {
+    files: Vec<Entry>,
+}
+#[derive(Deserialize)]
+struct Entry {
+    path: String,
+    sha256: String,
+}
+
+fn verify(path: &Path, expected: &str) -> Result<(), &'static str> {
+    let meta = fs::symlink_metadata(path).map_err(|_| "resource unavailable")?;
+    if !meta.is_file() {
+        return Err("resource is not a regular file");
+    }
+    let mut file = File::open(path).map_err(|_| "resource unavailable")?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|_| "resource read failed")?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    if hex::encode(hash.finalize()) != expected {
+        return Err("resource integrity failure");
+    }
+    Ok(())
+}
+
+fn resources(app: AppHandle) -> Result<Resources, &'static str> {
+    let dir = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "runtime location unavailable")?
+        .join("runtime");
+    let inventory: Inventory = serde_json::from_str(include_str!("../gen/runtime/inventory.json"))
+        .map_err(|_| "invalid inventory")?;
+    for entry in &inventory.files {
+        verify(&dir.join(&entry.path), &entry.sha256)?;
+    }
+    for item in fs::read_dir(&dir).map_err(|_| "runtime location unavailable")? {
+        let name = item.map_err(|_| "runtime entry unavailable")?.file_name();
+        if name != "inventory.json"
+            && name != "notices"
+            && !inventory
+                .files
+                .iter()
+                .any(|f| Some(f.path.as_str()) == name.to_str())
+        {
+            return Err("unexpected runtime resource");
+        }
+    }
+    let model = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "model location unavailable")?
+        .join("models/gemma-4-E2B_q4_0-it.gguf");
+    verify(
+        &model,
+        "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
+    )?;
+    Resources::new(&dir, &model).map_err(|_| "runtime resources unavailable")
+}
+
+#[tauri::command]
+pub(crate) async fn runtime_start(
+    app: AppHandle,
+    engine: Engine,
+    state: State<'_, ManagedRuntime>,
+) -> Result<(), String> {
+    let mut current = state.try_lock().map_err(|_| "runtime busy")?;
+    if let Some(runtime) = current.as_mut() {
+        if !matches!(runtime.status(), Status::Failed(_) | Status::Stopped) {
+            return Err("runtime busy".into());
+        }
+        runtime.stop().map_err(|error| error.to_string())?;
+    }
+    let files = tauri::async_runtime::spawn_blocking(move || resources(app))
+        .await
+        .map_err(|_| "resource worker failed")??;
+    let mut runtime = Runtime::new(files);
+    let result = runtime
+        .start(Profile::Text4096(match engine {
+            Engine::Cpu => Backend::Cpu,
+            Engine::Metal => Backend::Metal,
+        }))
+        .await;
+    *current = Some(runtime);
+    result.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub(crate) async fn runtime_stop(state: State<'_, ManagedRuntime>) -> Result<(), String> {
+    let mut current = state.lock().await;
+    if let Some(runtime) = current.as_mut() {
+        runtime.stop().map_err(|error| error.to_string())?;
+    }
+    *current = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn runtime_status(
+    state: State<'_, ManagedRuntime>,
+) -> Result<RuntimeState, String> {
+    let mut current = state.try_lock().map_err(|_| "runtime busy")?;
+    Ok(match current.as_mut().map(Runtime::status) {
+        None | Some(Status::Stopped) => RuntimeState::Stopped,
+        Some(Status::Ready(_)) => RuntimeState::Ready,
+        Some(Status::Generating(_, _)) => RuntimeState::Generating,
+        Some(Status::Failed(_)) => RuntimeState::Failed,
+    })
+}

@@ -1,5 +1,5 @@
-// [INPUT]: Tauri app data location, SQLite conversation store and package metadata.
-// [OUTPUT]: Starts the desktop window and serves app_info through IPC.
+// [INPUT]: Tauri app data location, SQLite conversation store, runtime resources and package metadata.
+// [OUTPUT]: Creates the main window, opens the conversation store and registers metadata and inference commands.
 // [POS]: Native entry point for the Qevu renderer.
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -7,6 +7,8 @@
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
 )]
+
+mod runtime;
 
 use qevu_core::AppInfo;
 use qevu_storage::Store;
@@ -37,7 +39,19 @@ fn main() {
             app.manage(Mutex::new(store));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info])
-        .run(tauri::generate_context!())
-        .expect("failed to start Qevu desktop");
+        .manage(runtime::ManagedRuntime::default())
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            runtime::runtime_start,
+            runtime::runtime_stop,
+            runtime::runtime_status
+        ])
+        .build(tauri::generate_context!())
+        .expect("failed to start Qevu desktop")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                let state = app.state::<runtime::ManagedRuntime>();
+                drop(state.blocking_lock().take());
+            }
+        });
 }
