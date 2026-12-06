@@ -54,14 +54,24 @@ Direct runtime dependencies of the Qevu desktop host and workspace crates:
 
 | Crate | Version | License |
 |---|---|---|
+| `argon2` | 0.6.0 | MIT OR Apache-2.0 |
+| `base64` | 0.23.1 | MIT OR Apache-2.0 |
 | `bytes` | 1.12.2 | MIT |
+| `chacha20poly1305` | 0.11.0 | Apache-2.0 OR MIT |
+| `chrono` | 0.4.45 | MIT OR Apache-2.0 |
+| `flate2` | 1.1.11 | MIT OR Apache-2.0 |
 | `fs2` | 0.4.3 | MIT/Apache-2.0 |
+| `futures-util` | 0.3.34 | MIT OR Apache-2.0 |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 |
+| `glob` | 0.3.4 | MIT OR Apache-2.0 |
 | `hex` | 0.4.3 | MIT OR Apache-2.0 |
 | `http-body-util` | 0.1.5 | MIT |
 | `hyper` | 1.13.0 | MIT |
 | `hyper-util` | 0.1.21 | MIT |
 | `libc` | 0.2.191 | MIT OR Apache-2.0 |
+| `png` | 0.18.1 | MIT OR Apache-2.0 |
+| `quick-xml` | 0.42.0 | MIT |
+| `regex` | 1.13.2 | MIT OR Apache-2.0 |
 | `reqwest` | 0.13.5 | MIT OR Apache-2.0 |
 | `rfd` | 0.18.0 | MIT |
 | `rusqlite` (with bundled SQLite, Public Domain) | 0.38.0 | MIT |
@@ -72,10 +82,12 @@ Direct runtime dependencies of the Qevu desktop host and workspace crates:
 | `tauri-build` (build-time) | 2.8.0 | Apache-2.0 OR MIT |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 |
 | `tokio` | 1.54.1 | MIT |
+| `url` | 2.5.9 | MIT OR Apache-2.0 |
 | `uuid` | 1.29.3 | Apache-2.0 OR MIT |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 |
+| `zeroize` | 1.9.2 | Apache-2.0 OR MIT |
 
-Transitive dependencies in `Cargo.lock` (436 external crates total) use permissive licenses (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `CC0-1.0`, `0BSD`, `Unlicense`, `Apache-2.0 WITH LLVM-exception`) plus the following `MPL-2.0` / multi-licensed crates:
+Transitive dependencies in `Cargo.lock` (450 external crates total) use permissive licenses (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `CC0-1.0`, `0BSD`, `Unlicense`, `Apache-2.0 WITH LLVM-exception`) plus the following `MPL-2.0` / multi-licensed crates:
 
 - **MPL-2.0 crates (source-available under MPL-2.0 from upstream repositories):**
   - `cssparser` 0.38.0 (<https://github.com/servo/rust-cssparser>)

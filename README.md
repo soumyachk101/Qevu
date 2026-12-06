@@ -4,6 +4,8 @@ Qevu is a local-first desktop app foundation for Apple Silicon macOS and x64 Win
 
 Press **⌘K** on macOS or **Ctrl+K** on Windows to search the current conversation history. In temporary mode, search covers only conversations from that temporary session. Assistant replies support offline Markdown and code copying. Choose **System**, **Light** or **Dark** under **Appearance**.
 
+Qevu also includes opt-in SQLite + FTS5 personal memory with rolling compaction, local project indexing with grounded verifiable citations (`PDF`, `DOCX`, source/text files), immutable conversation branching with sanitized Markdown/JSON export and encrypted `.qvbak` workspace backups (`Argon2id` + `XChaCha20-Poly1305`), host-gated deterministic tools, opt-in vision projector support (`gemma-4-E2B-it-mmproj.gguf`), capability-gated offline voice controls, and explicit-consent SSRF-guarded optional web retrieval.
+
 ## Install a model
 
 Open **Local models** and choose **Download** for the text model. The native confirmation shows the filename and exact download size. To use an existing GGUF offline, choose **Import GGUF**. Qevu verifies the pinned SHA-256 before installation. After an interrupted transfer, choose **Resume download**. The optional projector has its own installation controls.
