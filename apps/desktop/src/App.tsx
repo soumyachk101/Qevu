@@ -15,6 +15,7 @@ import { ModelManager, type TextModelStatus } from "./ModelManager";
 import { type CitationTarget, Projects } from "./Projects";
 import { ToolsPanel } from "./ToolsPanel";
 import { VoicePanel } from "./VoicePanel";
+import { WebPanel } from "./WebPanel";
 
 type State =
 	| { kind: "loading" }
@@ -112,6 +113,10 @@ export function App() {
 			<details className="voice-panel">
 				<summary>Voice (offline)</summary>
 				<VoicePanel />
+			</details>
+			<details className="web-panel">
+				<summary>Web retrieval</summary>
+				<WebPanel />
 			</details>
 			<output>
 				{state.kind === "loading" && "Reading desktop version…"}

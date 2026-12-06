@@ -146,6 +146,8 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
         "allow-voice-stop-recording",
         "allow-voice-cancel-recording",
         "allow-voice-speak-text",
+        "allow-web-fetch-url",
+        "allow-web-search",
     ];
     let perms: Vec<&str> = cap["permissions"]
         .as_array()
