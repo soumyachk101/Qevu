@@ -8,6 +8,7 @@ publish = false
 tauri-build = { version = "=2.8.0", features = [] }
 
 [dependencies]
+qevu-storage = { path = "../../../crates/qevu-storage" }
 qevu-core = { path = "../../../crates/qevu-core" }
 tauri = { version = "=2.13.0", features = [] }
 
