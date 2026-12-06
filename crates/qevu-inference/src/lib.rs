@@ -1,14 +1,16 @@
 //! [INPUT]: Host-selected native bundle and a model already verified by the model manager.
-//! [OUTPUT]: Runtime lifecycle, qualified profiles, measured turn budgets, bounded chat generations and terminal results.
+//! [OUTPUT]: Runtime lifecycle, qualified profiles, measured turn budgets, bounded chat generations and source-attributed conversation summaries.
 //! [POS]: Private inference boundary. The desktop host owns one Runtime per application.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 mod budget;
+mod compaction;
 mod process;
 mod stream;
 mod transport;
 
 pub use budget::TurnBudget;
+pub use compaction::{CompactionPair, CompactionSummary};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fmt;

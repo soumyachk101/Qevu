@@ -311,6 +311,13 @@ button:disabled {
 	max-inline-size: 72ch;
 }
 
+.message:target {
+	scroll-margin-top: 0.5rem;
+	background: var(--selection);
+	border-radius: 0.35rem;
+	padding-inline: 0.35rem;
+}
+
 .message pre {
 	box-sizing: border-box;
 	max-inline-size: 100%;

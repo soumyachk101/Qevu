@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { ConversationSearch } from "./ConversationSearch";
+import { PersonalMemory } from "./PersonalMemory";
 import {
 	lazy,
 	Suspense,
@@ -279,7 +280,11 @@ function ConversationView({
 				}}
 			>
 				{messages.map((message) => (
-					<article className="message" key={message.ordinal}>
+					<article
+						className="message"
+						id={`message-${message.ordinal}`}
+						key={message.ordinal}
+					>
 						<strong>{message.role === "user" ? "You" : "Qevu"}</strong>
 						{message.state && message.state !== "completed" && (
 							<span className="message-state"> · {message.state}</span>
@@ -386,6 +391,7 @@ function ConversationView({
 				</div>
 			</form>
 			<p role="status">{[status, notice].filter(Boolean).join(" ")}</p>
+			{!temporary && <PersonalMemory conversationId={id} messages={messages} />}
 		</section>
 	);
 }

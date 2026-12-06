@@ -1,0 +1,100 @@
+/**
+ * [INPUT]: Chat supplies theme colors and shared button and focus styles.
+ * [OUTPUT]: Styles the fact editor, provenance metadata, clear actions and reduced-motion rules.
+ * [POS]: Loaded with PersonalMemory in the saved conversation view.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.personal-memory {
+	border-block-start: 1px solid var(--divider);
+	padding-block: 0.35rem;
+}
+
+.personal-memory summary {
+	width: fit-content;
+	font-weight: 600;
+	cursor: pointer;
+	padding: 0.25rem;
+}
+
+.memory-controls {
+	display: grid;
+	gap: 0.6rem;
+	max-block-size: 45vh;
+	overflow: auto;
+	padding: 0.4rem;
+}
+
+.memory-controls :is(select, textarea) {
+	display: block;
+	box-sizing: border-box;
+	inline-size: 100%;
+	font: inherit;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--secondary);
+	border-radius: 0.4rem;
+	padding: 0.45rem;
+}
+
+.memory-controls textarea {
+	resize: vertical;
+	margin-block-end: 0.5rem;
+}
+
+.memory-controls ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.memory-controls li {
+	border-block-start: 1px solid var(--divider);
+	padding-block: 0.5rem;
+}
+
+.memory-controls p {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.memory-provenance {
+	margin-block: 0.25rem 0.45rem;
+	color: var(--secondary);
+}
+
+.memory-disabled-note {
+	color: var(--secondary);
+}
+
+.memory-clear-confirm {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.memory-controls a {
+	color: var(--accent);
+}
+
+.memory-controls input {
+	accent-color: var(--accent);
+}
+
+.memory-controls > button {
+	justify-self: start;
+}
+
+.personal-memory :focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.personal-memory,
+	.memory-controls {
+		scroll-behavior: auto;
+		transition: none;
+		animation: none;
+	}
+}

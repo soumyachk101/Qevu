@@ -12,6 +12,7 @@ mod chat;
 mod chat_run;
 mod conversation_search;
 mod conversations;
+mod memory;
 mod memory_pressure;
 mod models;
 mod runtime;
@@ -61,6 +62,13 @@ fn main() {
             conversation_search::chat_search,
             chat::chat_send,
             chat::chat_stop,
+            memory::memory_enabled,
+            memory::memory_set_enabled,
+            memory::memory_list,
+            memory::memory_add,
+            memory::memory_edit,
+            memory::memory_delete,
+            memory::memory_clear,
             models::model_list,
             models::model_download,
             models::model_import,

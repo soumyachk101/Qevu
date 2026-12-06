@@ -6,10 +6,11 @@
 use crate::{
     chat_run::{ChatEvent, Coordinator, RunError, SharedStore},
     conversations::Conversations,
+    memory,
     models::Models,
     runtime::{self, ManagedRuntime},
 };
-use qevu_inference::{ChatRequest, Message, Role, Runtime, Status};
+use qevu_inference::{ChatRequest, Runtime, Status};
 use qevu_storage::Uuid;
 use tauri::{ipc::Channel, AppHandle, Manager};
 
@@ -46,6 +47,7 @@ pub(crate) async fn chat_send(
         &mut session.runtime,
         &app.state::<Coordinator>(),
         store,
+        temporary,
         conversation,
         text,
         move |event| events.send(event).map_err(|_| ()),
@@ -76,40 +78,79 @@ async fn start_turn(
     runtime: &mut Runtime,
     coordinator: &Coordinator,
     store: SharedStore,
+    temporary: bool,
     conversation: Uuid,
     text: String,
     sink: impl FnMut(ChatEvent) -> Result<(), ()> + Send + 'static,
 ) -> Result<tauri::async_runtime::JoinHandle<Result<(), RunError>>, String> {
-    let recent = store
-        .lock()
-        .map_err(|_| "Storage")?
-        .recent_turns(conversation, 31)
-        .map_err(|e| e.to_string())?;
-    let mut messages = Vec::new();
-    for (user, assistant) in recent.pairs {
-        messages.push(Message {
-            role: Role::User,
-            content: user,
-        });
-        messages.push(Message {
-            role: Role::Assistant,
-            content: assistant,
-        });
-    }
-    messages.push(Message {
-        role: Role::User,
-        content: text.clone(),
-    });
-    let (request, mut budget) = runtime
+    let ctx = {
+        let db = store.lock().map_err(|_| "Storage")?;
+        memory::prepare_chat_context(&db, temporary, conversation, &text)?
+    };
+    let (mut request, mut budget) = runtime
         .prepare_turn(ChatRequest {
-            messages,
+            messages: ctx.build_messages(&text, None),
             max_tokens: 512,
         })
         .await
         .map_err(|e| e.to_string())?;
-    budget.omitted_turns = budget
-        .omitted_turns
-        .saturating_add(u32::try_from(recent.omitted).unwrap_or(u32::MAX));
+
+    let total_omitted = ctx
+        .older_count
+        .saturating_add(budget.omitted_turns as usize);
+    if total_omitted > 0 {
+        let omitted_pairs = ctx.compaction_pairs(total_omitted);
+        if let Some(last_omitted) = omitted_pairs.last() {
+            let summary_fresh = ctx.memory_enabled
+                && !temporary
+                && ctx
+                    .stored_summary
+                    .as_ref()
+                    .is_some_and(|s| s.last_ordinal >= last_omitted.assistant_ordinal);
+            if !summary_fresh {
+                let cutoff = ctx
+                    .all_turns
+                    .get(total_omitted)
+                    .map_or(ctx.next_ordinal, |t| t.user_ordinal);
+                let (_cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+                if let Ok(compaction) = runtime
+                    .compact_turns(omitted_pairs, cutoff, cancel_rx)
+                    .await
+                {
+                    let clean_summary = qevu_storage::strip_hidden_reasoning(&compaction.text);
+                    if !clean_summary.is_empty() {
+                        if ctx.memory_enabled && !temporary {
+                            if let (Some(&first), Some(&last)) = (
+                                compaction.source_ordinals.first(),
+                                compaction.source_ordinals.last(),
+                            ) {
+                                if let Ok(mut db) = store.lock() {
+                                    let _ =
+                                        db.summary_save(conversation, first, last, &clean_summary);
+                                }
+                            }
+                        }
+                        if let Ok((next_request, next_budget)) = runtime
+                            .prepare_turn(ChatRequest {
+                                messages: ctx.build_messages(&text, Some(&clean_summary)),
+                                max_tokens: 512,
+                            })
+                            .await
+                        {
+                            request = next_request;
+                            budget = next_budget;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    budget.omitted_turns = u32::try_from(
+        ctx.older_count
+            .saturating_add(budget.omitted_turns as usize),
+    )
+    .unwrap_or(u32::MAX);
     let generation = runtime.generate(request).map_err(|e| e.to_string())?;
     coordinator
         .start(
@@ -189,6 +230,7 @@ mod tests {
                 &mut runtime,
                 &coordinator,
                 store.clone(),
+                false,
                 id,
                 prompt.into(),
                 move |e| {
