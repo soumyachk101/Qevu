@@ -1,5 +1,5 @@
-// [INPUT]: Tauri app data location, SQLite conversation store, runtime resources and package metadata.
-// [OUTPUT]: Creates the main window, opens the conversation store and registers metadata and inference commands.
+// [INPUT]: Tauri app data location, SQLite conversation store, verified models, runtime resources and package metadata.
+// [OUTPUT]: Creates the main window, opens storage/models and registers metadata, model and inference commands.
 // [POS]: Native entry point for the Qevu renderer.
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -8,6 +8,7 @@
     windows_subsystem = "windows"
 )]
 
+mod models;
 mod runtime;
 
 use qevu_core::AppInfo;
@@ -37,11 +38,19 @@ fn main() {
             builder.create(&directory)?;
             let store = Store::open(&directory.join("conversations.sqlite3"))?;
             app.manage(Mutex::new(store));
+            app.manage(models::Models::new(qevu_models::ModelManager::open(
+                &app.path().app_local_data_dir()?,
+            )?));
             Ok(())
         })
         .manage(runtime::ManagedRuntime::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            models::model_list,
+            models::model_download,
+            models::model_import,
+            models::model_cancel,
+            models::model_remove,
             runtime::runtime_start,
             runtime::runtime_stop,
             runtime::runtime_status

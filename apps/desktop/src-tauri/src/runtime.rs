@@ -12,7 +12,12 @@ use std::path::Path;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
-pub(crate) type ManagedRuntime = Mutex<Option<Runtime>>;
+pub(crate) struct Session {
+    pub runtime: Runtime,
+    _lease: qevu_models::ReadLease,
+}
+
+pub(crate) type ManagedRuntime = Mutex<Option<Session>>;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -61,7 +66,7 @@ fn verify(path: &Path, expected: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn resources(app: AppHandle) -> Result<Resources, &'static str> {
+fn resources(app: AppHandle, model: &Path) -> Result<Resources, &'static str> {
     let dir = app
         .path()
         .resource_dir()
@@ -84,34 +89,33 @@ fn resources(app: AppHandle) -> Result<Resources, &'static str> {
             return Err("unexpected runtime resource");
         }
     }
-    let model = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "model location unavailable")?
-        .join("models/gemma-4-E2B_q4_0-it.gguf");
-    verify(
-        &model,
-        "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
-    )?;
-    Resources::new(&dir, &model).map_err(|_| "runtime resources unavailable")
+    Resources::new(&dir, model).map_err(|_| "runtime resources unavailable")
 }
 
 #[tauri::command]
 pub(crate) async fn runtime_start(
     app: AppHandle,
     engine: Engine,
+    models: State<'_, crate::models::Models>,
     state: State<'_, ManagedRuntime>,
 ) -> Result<(), String> {
     let mut current = state.try_lock().map_err(|_| "runtime busy")?;
-    if let Some(runtime) = current.as_mut() {
+    if let Some(session) = current.as_mut() {
+        let runtime = &mut session.runtime;
         if !matches!(runtime.status(), Status::Failed(_) | Status::Stopped) {
             return Err("runtime busy".into());
         }
         runtime.stop().map_err(|error| error.to_string())?;
     }
-    let files = tauri::async_runtime::spawn_blocking(move || resources(app))
-        .await
-        .map_err(|_| "resource worker failed")??;
+    let manager = models.manager.clone();
+    let (files, lease) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let lease = manager
+            .lease(qevu_models::ArtifactId::Text)
+            .map_err(|e| e.to_string())?;
+        Ok((resources(app, lease.path())?, lease))
+    })
+    .await
+    .map_err(|_| "resource worker failed")??;
     let mut runtime = Runtime::new(files);
     let result = runtime
         .start(Profile::Text4096(match engine {
@@ -119,14 +123,22 @@ pub(crate) async fn runtime_start(
             Engine::Metal => Backend::Metal,
         }))
         .await;
-    *current = Some(runtime);
+    if result.is_ok() {
+        *current = Some(Session {
+            runtime,
+            _lease: lease,
+        });
+    } else {
+        *current = None;
+    }
     result.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub(crate) async fn runtime_stop(state: State<'_, ManagedRuntime>) -> Result<(), String> {
     let mut current = state.lock().await;
-    if let Some(runtime) = current.as_mut() {
+    if let Some(session) = current.as_mut() {
+        let runtime = &mut session.runtime;
         runtime.stop().map_err(|error| error.to_string())?;
     }
     *current = None;
@@ -138,7 +150,7 @@ pub(crate) async fn runtime_status(
     state: State<'_, ManagedRuntime>,
 ) -> Result<RuntimeState, String> {
     let mut current = state.try_lock().map_err(|_| "runtime busy")?;
-    Ok(match current.as_mut().map(Runtime::status) {
+    Ok(match current.as_mut().map(|s| s.runtime.status()) {
         None | Some(Status::Stopped) => RuntimeState::Stopped,
         Some(Status::Ready(_)) => RuntimeState::Ready,
         Some(Status::Generating(_, _)) => RuntimeState::Generating,

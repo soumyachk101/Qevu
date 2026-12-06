@@ -1,0 +1,27 @@
+[package]
+name = "qevu-models"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+fs2 = "=0.4.3"
+hex = "=0.4.3"
+reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+sha2 = "=0.11.3"
+tokio = { version = "=1.54.1", features = ["rt", "net", "time", "macros", "sync"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
+[dev-dependencies]
+qevu-inference = { path = "../qevu-inference" }
+tempfile = "=3.23.0"
+http = "=1.6.0"
+futures-util = "=0.3.34"
+reqwest = { version = "=0.13.5", default-features = false, features = ["stream"] }

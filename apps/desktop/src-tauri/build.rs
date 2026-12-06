@@ -6,6 +6,11 @@
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "app_info",
+        "model_list",
+        "model_download",
+        "model_import",
+        "model_cancel",
+        "model_remove",
         "runtime_start",
         "runtime_stop",
         "runtime_status",

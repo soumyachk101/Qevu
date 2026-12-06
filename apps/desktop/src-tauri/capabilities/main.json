@@ -6,6 +6,11 @@
   ],
   "permissions": [
     "allow-app-info",
+    "allow-model-list",
+    "allow-model-download",
+    "allow-model-import",
+    "allow-model-cancel",
+    "allow-model-remove",
     "allow-runtime-start",
     "allow-runtime-stop",
     "allow-runtime-status"

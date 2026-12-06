@@ -11,6 +11,8 @@ on:
       - 'runtime/gemma-e2b.json'
       - 'scripts/**'
       - 'crates/qevu-inference/**'
+      - 'crates/qevu-models/**'
+      - 'apps/desktop/src-tauri/src/models.rs'
       - 'apps/desktop/src-tauri/src/runtime.rs'
       - '.github/workflows/model-qualification.yml'
   push:
@@ -24,7 +26,7 @@ jobs:
   cpu:
     name: CPU / ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +94,18 @@ jobs:
           $env:QEVU_INFERENCE_INPUTS = Join-Path $directory 'packaged-inputs.json'
           $inputs | ConvertTo-Json | Set-Content $env:QEVU_INFERENCE_INPUTS -Encoding utf8NoBOM
           cargo test --release --locked -p qevu-inference --test real_smoke -- --ignored
+
+      - name: Import real model and generate offline
+        timeout-minutes: 15
+        run: |
+          $env:QEVU_INFERENCE_INPUTS = Join-Path $env:RUNNER_TEMP 'qualification/packaged-inputs.json'
+          cargo test --release --locked -p qevu-models --test real_install offline_import_and_generation -- --ignored
+
+      - name: Interrupt and resume an official model download
+        timeout-minutes: 25
+        env:
+          QEVU_TEST_MODEL_DOWNLOAD: '1'
+        run: cargo test --release --locked -p qevu-models --test real_install real_interrupted_https_resume -- --ignored
 
       - name: Retain sanitized CPU result
         if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}

@@ -2,6 +2,10 @@
 
 Qevu is a local-first desktop app foundation for Apple Silicon macOS and x64 Windows. A Tauri 2 window hosts a React and TypeScript interface built with Vite. The interface reads application metadata from Rust through typed IPC. The Rust host runs the bundled llama.cpp server on an authenticated loopback connection. The desktop chat interface is in development.
 
+## Install a model
+
+Open **Local models** and choose **Download** for the text model. The native confirmation shows the filename and exact download size. To use an existing GGUF offline, choose **Import GGUF**. Qevu verifies the pinned SHA-256 before installation. After an interrupted transfer, choose **Resume download**. The optional projector has its own installation controls.
+
 ## Set up a development machine
 
 - **Apple Silicon macOS** — Run `xcode-select --install` to install Apple's Command Line Tools. Use a native arm64 terminal and the `aarch64-apple-darwin` Rust host.
@@ -32,6 +36,7 @@ npm run typecheck
 npm test
 npm run build
 cd ../..
+node scripts/prepare-desktop-runtime.mjs
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
