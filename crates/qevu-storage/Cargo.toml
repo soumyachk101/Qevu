@@ -9,5 +9,8 @@ rusqlite = { version = "=0.38.0", features = ["bundled", "uuid"] }
 thiserror = "=2.0.21"
 uuid = { version = "=1.29.3", features = ["v4"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
 [dev-dependencies]
 tempfile = "=3.23.0"

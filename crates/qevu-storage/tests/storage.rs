@@ -387,3 +387,87 @@ fn future_schema_in_wal_is_rejected_without_checkpointing() {
     assert_eq!(original_db, fs::read(path).unwrap());
     assert_eq!(original_wal, fs::read(wal).unwrap());
 }
+
+#[test]
+fn open_rejects_traversal_symlinks_sidecars_and_hardlinks() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    assert!(matches!(
+        Store::open(std::path::Path::new("relative.sqlite")),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        Store::open(&root.join("sub/../chat.sqlite")),
+        Err(Error::InvalidInput)
+    ));
+
+    let real_target = root.join("real.sqlite");
+    fs::write(&real_target, b"").unwrap();
+    let hardlink_db = root.join("hardlink.sqlite");
+    fs::hard_link(&real_target, &hardlink_db).unwrap();
+    assert!(matches!(
+        Store::open(&hardlink_db),
+        Err(Error::InvalidInput)
+    ));
+
+    #[cfg(unix)]
+    {
+        let sym_db = root.join("sym.sqlite");
+        std::os::unix::fs::symlink(&real_target, &sym_db).unwrap();
+        assert!(matches!(Store::open(&sym_db), Err(Error::InvalidInput)));
+
+        let real_dir = root.join("real_dir");
+        fs::create_dir(&real_dir).unwrap();
+        let sym_dir = root.join("sym_dir");
+        std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
+        assert!(matches!(
+            Store::open(&sym_dir.join("chat.sqlite")),
+            Err(Error::InvalidInput)
+        ));
+
+        for suffix in ["-wal", "-shm"] {
+            let db_path = root.join(format!("sidecar_{suffix}.sqlite"));
+            let outside = root.join(format!("outside_{suffix}"));
+            fs::write(&outside, b"canary").unwrap();
+            let sidecar = std::path::PathBuf::from(format!("{}{suffix}", db_path.display()));
+            std::os::unix::fs::symlink(&outside, &sidecar).unwrap();
+            assert!(matches!(Store::open(&db_path), Err(Error::InvalidInput)));
+            assert_eq!(fs::read(&outside).unwrap(), b"canary");
+        }
+    }
+}
+
+#[test]
+fn deletion_enables_secure_delete_and_zeroes_deleted_content() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("secure_delete.sqlite");
+    let canary = "QEVU_DELETE_CANARY_847291_SECRET";
+    let mut store = Store::open(&path).unwrap();
+    let id = store.create_conversation(canary).unwrap();
+    let run = store.start_run(id, canary, "fixture").unwrap();
+    store
+        .finish_run(run.id, 0, canary, Outcome::Completed, None)
+        .unwrap();
+    drop(store);
+
+    // Reopen and delete in a fresh session so pre-existing pages are overwritten on delete.
+    let mut store = Store::open(&path).unwrap();
+    store.delete_conversation(id).unwrap();
+    drop(store);
+
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    drop(db);
+
+    let raw_db = fs::read(&path).unwrap();
+    assert!(
+        !raw_db.windows(canary.len()).any(|w| w == canary.as_bytes()),
+        "deleted conversation canary remained in SQLite database pages"
+    );
+    let wal = dir.path().join("secure_delete.sqlite-wal");
+    if wal.exists() {
+        assert_eq!(fs::read(wal).unwrap().len(), 0);
+    }
+}

@@ -23,7 +23,11 @@ pub(crate) fn chat_search(
     search(&state, temporary, &query).map_err(|error| error.to_string())
 }
 
-fn search(state: &Conversations, temporary: bool, query: &str) -> Result<Vec<SearchRow>, Error> {
+pub(crate) fn search(
+    state: &Conversations,
+    temporary: bool,
+    query: &str,
+) -> Result<Vec<SearchRow>, Error> {
     let phrase = query.trim();
     if phrase.is_empty() {
         return Ok(Vec::new());

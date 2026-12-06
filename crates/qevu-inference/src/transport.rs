@@ -214,3 +214,293 @@ impl Session {
         parser.finish()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::tests::spawn_sleeping_child;
+    use crate::Message;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const VALID_TEMPLATE: &str = "fixture-chat-template";
+
+    fn valid_template_sha() -> String {
+        hex::encode(Sha256::digest(VALID_TEMPLATE.as_bytes()))
+    }
+
+    async fn read_http_request(stream: &mut TcpStream) -> (String, Vec<(String, String)>, String) {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut tmp).await.unwrap();
+            assert!(n > 0, "unexpected EOF reading HTTP headers");
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let header_str = std::str::from_utf8(&buf[..header_end]).unwrap();
+        let mut lines = header_str.split("\r\n");
+        let request_line = lines.next().unwrap().to_owned();
+        let mut headers = Vec::new();
+        let mut content_length = 0usize;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim().to_owned();
+                if key == "content-length" {
+                    content_length = val.parse().unwrap();
+                }
+                headers.push((key, val));
+            }
+        }
+        while buf.len() < header_end + content_length {
+            let n = stream.read(&mut tmp).await.unwrap();
+            assert!(n > 0, "unexpected EOF reading HTTP body");
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        let body =
+            String::from_utf8(buf[header_end..header_end + content_length].to_vec()).unwrap();
+        (request_line, headers, body)
+    }
+
+    async fn write_http_response(
+        stream: &mut TcpStream,
+        status: &str,
+        content_type: &str,
+        body: &str,
+    ) {
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+    }
+
+    fn props_json(alias: &str, model: &Path, template: &str, ui: bool, cors: bool) -> Value {
+        json!({
+            "build_info": format!("b12359-{}-apple-clang", &REVISION[..9]),
+            "model_alias": alias,
+            "model_path": model.to_string_lossy(),
+            "total_slots": 1,
+            "default_generation_settings": { "n_ctx": CONTEXT_TOKENS },
+            "ui": ui,
+            "cors_proxy_enabled": cors,
+            "chat_template": template,
+        })
+    }
+
+    #[tokio::test]
+    async fn identity_rejects_unauthenticated_server_without_sending_bearer() {
+        assert_ne!(valid_template_sha(), "");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (req_line, headers, _) = read_http_request(&mut socket).await;
+            assert!(req_line.starts_with("POST /tokenize "));
+            assert!(!headers.iter().any(|(k, _)| k == "authorization"));
+            write_http_response(
+                &mut socket,
+                "200 OK",
+                "application/json",
+                "{\"tokens\":[1]}",
+            )
+            .await;
+        });
+
+        let session = Session {
+            port,
+            key: "secret-bearer-token".into(),
+            alias: "qevu-test".into(),
+            process: spawn_sleeping_child(),
+        };
+        let err = session
+            .identity(Path::new("/tmp/model.gguf"))
+            .await
+            .unwrap_err();
+        assert_eq!(err, Error::Authentication);
+        let _ = session.process.stop();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn identity_rejects_mismatched_props_and_template() {
+        let model = Path::new("/tmp/model.gguf");
+        let bad_cases = vec![
+            json!({"build_info": "b99999-000000000", "model_alias": "qevu-test", "model_path": "/tmp/model.gguf", "total_slots": 1, "default_generation_settings": {"n_ctx": CONTEXT_TOKENS}, "ui": false, "cors_proxy_enabled": false, "chat_template": VALID_TEMPLATE}),
+            props_json("wrong-alias", model, VALID_TEMPLATE, false, false),
+            props_json(
+                "qevu-test",
+                Path::new("/tmp/other.gguf"),
+                VALID_TEMPLATE,
+                false,
+                false,
+            ),
+            props_json("qevu-test", model, VALID_TEMPLATE, true, false),
+            props_json("qevu-test", model, VALID_TEMPLATE, false, true),
+            props_json("qevu-test", model, "wrong-template", false, false),
+        ];
+
+        for props in bad_cases {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (mut s1, _) = listener.accept().await.unwrap();
+                let _ = read_http_request(&mut s1).await;
+                write_http_response(&mut s1, "401 Unauthorized", "application/json", "{}").await;
+
+                let (mut s2, _) = listener.accept().await.unwrap();
+                let (req_line, headers, _) = read_http_request(&mut s2).await;
+                assert!(req_line.starts_with("GET /props "));
+                assert!(headers
+                    .iter()
+                    .any(|(k, v)| k == "authorization" && v == "Bearer secret-bearer-token"));
+                write_http_response(&mut s2, "200 OK", "application/json", &props.to_string())
+                    .await;
+            });
+            let session = Session {
+                port,
+                key: "secret-bearer-token".into(),
+                alias: "qevu-test".into(),
+                process: spawn_sleeping_child(),
+            };
+            let err = session.identity(model).await.unwrap_err();
+            assert_eq!(err, Error::Identity);
+            let _ = session.process.stop();
+            server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn authenticated_session_streams_and_blocks_exited_child() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let key = "canary-session-secret-001";
+        let expected_auth = format!("Bearer {key}");
+        let server = tokio::spawn(async move {
+            // 1. /apply-template
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let (req, h1, _) = read_http_request(&mut s1).await;
+            assert!(req.starts_with("POST /apply-template "));
+            assert!(h1
+                .iter()
+                .any(|(k, v)| k == "authorization" && v == &expected_auth));
+            write_http_response(&mut s1, "200 OK", "application/json", "{\"prompt\":\"hi\"}").await;
+
+            // 2. /tokenize
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let (req, h2, _) = read_http_request(&mut s2).await;
+            assert!(req.starts_with("POST /tokenize "));
+            assert!(h2
+                .iter()
+                .any(|(k, v)| k == "authorization" && v == &expected_auth));
+            write_http_response(
+                &mut s2,
+                "200 OK",
+                "application/json",
+                "{\"tokens\":[1,2,3]}",
+            )
+            .await;
+
+            // 3. /v1/chat/completions
+            let (mut s3, _) = listener.accept().await.unwrap();
+            let (req, h3, _) = read_http_request(&mut s3).await;
+            assert!(req.starts_with("POST /v1/chat/completions "));
+            assert!(h3
+                .iter()
+                .any(|(k, v)| k == "authorization" && v == &expected_auth));
+            let sse = concat!(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\n",
+                "data: [DONE]\n\n"
+            );
+            write_http_response(&mut s3, "200 OK", "text/event-stream; charset=utf-8", sse).await;
+        });
+
+        let process = spawn_sleeping_child();
+        let session = Session {
+            port,
+            key: key.into(),
+            alias: "qevu-test".into(),
+            process: process.clone(),
+        };
+        let (tx, mut rx) = mpsc::channel(8);
+        let completion = session
+            .generate(
+                ChatRequest {
+                    messages: vec![Message {
+                        role: crate::Role::User,
+                        content: "Hello".into(),
+                    }],
+                    max_tokens: 16,
+                },
+                tx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(completion.prompt_tokens, 3);
+        assert_eq!(completion.completion_tokens, 1);
+        assert_eq!(rx.recv().await.as_deref(), Some("ok"));
+        server.await.unwrap();
+
+        // Once child exits, Session::open refuses before sending bearer or prompt.
+        process.stop().unwrap();
+        assert!(matches!(session.health().await, Err(Error::Exited(_))));
+    }
+
+    #[tokio::test]
+    async fn generate_rejects_tool_calls_and_non_sse_responses() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            for body in [
+                ("application/json", "{}"),
+                (
+                    "text/event-stream",
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{}]},\"finish_reason\":null}]}\n\n",
+                ),
+            ] {
+                let (mut s1, _) = listener.accept().await.unwrap();
+                let _ = read_http_request(&mut s1).await;
+                write_http_response(&mut s1, "200 OK", "application/json", "{\"prompt\":\"hi\"}").await;
+
+                let (mut s2, _) = listener.accept().await.unwrap();
+                let _ = read_http_request(&mut s2).await;
+                write_http_response(&mut s2, "200 OK", "application/json", "{\"tokens\":[1,2]}").await;
+
+                let (mut s3, _) = listener.accept().await.unwrap();
+                let _ = read_http_request(&mut s3).await;
+                write_http_response(&mut s3, "200 OK", body.0, body.1).await;
+            }
+        });
+        let session = Session {
+            port,
+            key: "k".into(),
+            alias: "qevu-test".into(),
+            process: spawn_sleeping_child(),
+        };
+        for _ in 0..2 {
+            let (tx, _rx) = mpsc::channel(4);
+            let err = session
+                .generate(
+                    ChatRequest {
+                        messages: vec![Message {
+                            role: crate::Role::User,
+                            content: "hi".into(),
+                        }],
+                        max_tokens: 16,
+                    },
+                    tx,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err, Error::Protocol);
+        }
+        let _ = session.process.stop();
+        server.await.unwrap();
+    }
+}

@@ -381,3 +381,104 @@ fn creates_first_install_directory_and_reports_missing() {
     assert_eq!(manager.status(TEXT).unwrap(), Status::Missing);
     assert!(app.join("models").is_dir());
 }
+
+#[test]
+fn outbound_network_allowlist_and_manifest_audit() {
+    for blocked in [
+        "http://huggingface.co/model.gguf",
+        "ftp://huggingface.co/model.gguf",
+        "file:///etc/passwd",
+        "https://127.0.0.1/model.gguf",
+        "https://[::1]/model.gguf",
+        "https://localhost/model.gguf",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.1/model.gguf",
+        "https://192.168.1.1/model.gguf",
+        "https://evil.huggingface.co/model.gguf",
+        "https://huggingface.co.evil.invalid/model.gguf",
+        "https://user:secret@huggingface.co/model.gguf",
+        "https://huggingface.co:8443/model.gguf",
+        "https://huggingface.co/model.gguf#fragment",
+    ] {
+        assert_eq!(
+            network::destination(&Url::parse(blocked).unwrap()),
+            Err(Error::DestinationDenied),
+            "expected destination denial for {blocked}"
+        );
+    }
+
+    for allowed in [
+        "https://huggingface.co/org/repo/resolve/rev/model.gguf",
+        "https://cas-bridge.xethub.hf.co/download?signed=x",
+        "https://us.aws.cdn.hf.co/blob",
+        "https://us.gcp.cdn.hf.co/blob",
+        "https://cdn-lfs-us-1.hf.co/blob",
+        "https://cdn-lfs-eu-1.hf.co/blob",
+    ] {
+        assert_eq!(network::destination(&Url::parse(allowed).unwrap()), Ok(()));
+    }
+
+    let mut bad_url: serde_json::Value = serde_json::from_str(PINNED_MANIFEST).unwrap();
+    bad_url["files"][0]["url"] = "https://evil.invalid/gemma.gguf".into();
+    assert!(matches!(
+        Manifest::parse(&bad_url.to_string()),
+        Err(Error::InvalidManifest)
+    ));
+
+    let mut bad_rev: serde_json::Value = serde_json::from_str(PINNED_MANIFEST).unwrap();
+    bad_rev["immutable_revision"] = "main".into();
+    assert!(matches!(
+        Manifest::parse(&bad_rev.to_string()),
+        Err(Error::InvalidManifest)
+    ));
+}
+
+#[test]
+fn approved_file_rejects_traversal_directories_and_links() {
+    let f = Fixture::new();
+    assert!(matches!(
+        ApprovedFile::open(Path::new("relative.gguf")),
+        Err(Error::UnsafePath)
+    ));
+    // Construct without PathBuf::join, which normalizes `..` onto Windows `\\?\` verbatim roots.
+    let sep = std::path::MAIN_SEPARATOR;
+    let traversal = PathBuf::from(format!(
+        "{}{sep}models{sep}..{sep}selected.gguf",
+        f.root.display()
+    ));
+    assert_eq!(
+        ApprovedFile::open(&traversal).err(),
+        Some(Error::UnsafePath),
+        "expected UnsafePath for {}",
+        traversal.display()
+    );
+    assert!(matches!(
+        ApprovedFile::open(&f.root.join("models")),
+        Err(Error::UnsafePath)
+    ));
+    assert!(matches!(
+        ApprovedFile::open(&f.root.join("missing.gguf")),
+        Err(Error::Missing)
+    ));
+}
+
+#[test]
+fn removal_deletes_all_artifact_files_and_canary_errors_never_leak() {
+    let f = Fixture::new();
+    let canary_secret = "CANARY_MODEL_SECRET_5544";
+    f.import(TEXT, DATA).unwrap();
+    f.seed_partial(&DATA[..4]);
+    let paths = f.manager.entry(TEXT).1;
+    fs::write(&paths.import, canary_secret.as_bytes()).unwrap();
+    f.manager.remove(TEXT).unwrap();
+    assert!(!paths.active.exists());
+    assert!(!paths.part.exists());
+    assert!(!paths.tag.exists());
+    assert!(!paths.import.exists());
+    assert_eq!(f.manager.status(TEXT).unwrap(), Status::Missing);
+
+    let err = ApprovedFile::open(&f.root.join(canary_secret))
+        .err()
+        .unwrap();
+    assert!(!format!("{err} {err:?}").contains(canary_secret));
+}

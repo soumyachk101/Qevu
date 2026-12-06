@@ -10,10 +10,10 @@ import { parser as python } from "@lezer/python";
 import { parser as rust } from "@lezer/rust";
 import { type Extension, fromMarkdown } from "mdast-util-from-markdown";
 import {
-	Fragment,
-	type ReactNode,
 	createElement,
+	Fragment,
 	memo,
+	type ReactNode,
 	useDeferredValue,
 	useMemo,
 	useState,
@@ -123,7 +123,10 @@ function renderMarkdown(text: string) {
 
 	function render(node: MarkdownNode, depth: number): ReactNode {
 		const source = () =>
-			text.slice(node.position?.start.offset, node.position?.end.offset);
+			node.position?.start.offset !== undefined &&
+			node.position?.end.offset !== undefined
+				? text.slice(node.position.start.offset, node.position.end.offset)
+				: "";
 		if (depth >= 32) return source();
 		const children = () =>
 			"children" in node &&

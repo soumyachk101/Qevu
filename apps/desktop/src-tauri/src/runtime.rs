@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path};
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
@@ -45,9 +45,21 @@ struct Entry {
     sha256: String,
 }
 
+fn is_link_or_reparse(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 fn verify(path: &Path, expected: &str) -> Result<(), &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "resource unavailable")?;
-    if !meta.is_file() {
+    if !meta.is_file() || is_link_or_reparse(&meta) {
         return Err("resource is not a regular file");
     }
     let mut file = File::open(path).map_err(|_| "resource unavailable")?;
@@ -75,7 +87,14 @@ fn resources(app: AppHandle, model: &Path) -> Result<Resources, &'static str> {
     let inventory: Inventory = serde_json::from_str(include_str!("../gen/runtime/inventory.json"))
         .map_err(|_| "invalid inventory")?;
     for entry in &inventory.files {
-        verify(&dir.join(&entry.path), &entry.sha256)?;
+        let rel = Path::new(&entry.path);
+        if entry.path.is_empty()
+            || rel.is_absolute()
+            || rel.components().any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err("invalid inventory");
+        }
+        verify(&dir.join(rel), &entry.sha256)?;
     }
     for item in fs::read_dir(&dir).map_err(|_| "runtime location unavailable")? {
         let name = item.map_err(|_| "runtime entry unavailable")?.file_name();

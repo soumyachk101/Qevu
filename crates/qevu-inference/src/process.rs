@@ -137,12 +137,12 @@ fn read_port(pipe: impl Read, backend: Backend, tx: oneshot::Sender<Result<u16, 
 
 type BoundPort = oneshot::Receiver<Result<u16, Error>>;
 
-pub(crate) fn launch(
+pub(crate) fn build_command(
     resources: &Resources,
     backend: Backend,
     key: &str,
     alias: &str,
-) -> Result<(Arc<Process>, BoundPort), Error> {
+) -> Result<Command, Error> {
     let mut command = Command::new(&resources.server);
     command
         .current_dir(resources.server.parent().ok_or(Error::Resource)?)
@@ -213,6 +213,16 @@ pub(crate) fn launch(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
+    Ok(command)
+}
+
+pub(crate) fn launch(
+    resources: &Resources,
+    backend: Backend,
+    key: &str,
+    alias: &str,
+) -> Result<(Arc<Process>, BoundPort), Error> {
+    let mut command = build_command(resources, backend, key, alias)?;
     let mut child = command.spawn().map_err(|_| Error::Process)?;
     let pipe = child.stderr.take().expect("configured stderr pipe");
     let process = Arc::new(Process {
@@ -226,7 +236,7 @@ pub(crate) fn launch(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -259,18 +269,65 @@ mod tests {
 
     #[test]
     fn stops_and_reaps_owned_process() {
+        let process = spawn_sleeping_child();
+        process.alive().unwrap();
+        process.stop().unwrap();
+        assert!(matches!(process.alive(), Err(Error::Exited(_))));
+        process.stop().unwrap();
+    }
+
+    pub(crate) fn spawn_sleeping_child() -> Arc<Process> {
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "process::tests::sleeping_child_fixture"])
             .env("QEVU_TEST_CHILD", "1")
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        let process = Process {
+        Arc::new(Process {
             child: Mutex::new(child),
+        })
+    }
+
+    #[test]
+    fn command_clears_secrets_omits_key_from_argv_and_forces_offline_loopback() {
+        use std::ffi::OsStr;
+        let resources = Resources {
+            server: std::path::PathBuf::from("/tmp/qevu-rt/llama-server"),
+            model: std::path::PathBuf::from("/tmp/qevu-rt/model.gguf"),
         };
-        process.alive().unwrap();
-        process.stop().unwrap();
-        assert!(matches!(process.alive(), Err(Error::Exited(_))));
-        process.stop().unwrap();
+        let canary_key = "CANARY_BEARER_KEY_9911";
+        let cmd = build_command(&resources, Backend::Cpu, canary_key, "qevu-alias").unwrap();
+        let args: Vec<&str> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(!args.iter().any(|a| a.contains(canary_key)));
+        assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));
+        assert!(args.windows(2).any(|w| w == ["--port", "0"]));
+        assert!(args.contains(&"--offline"));
+        assert!(args.contains(&"--no-ui"));
+        assert!(args.contains(&"--no-agent"));
+        assert!(args.contains(&"--no-ui-mcp-proxy"));
+
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = cmd.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("LLAMA_API_KEY"), Some(OsStr::new(canary_key)))));
+        assert!(!envs
+            .iter()
+            .any(|(k, _)| *k == OsStr::new("AWS_SECRET_ACCESS_KEY") || *k == OsStr::new("PATH")));
+    }
+
+    #[test]
+    fn read_port_drains_canary_stderr_without_leaking_in_error() {
+        let canary_prompt = "CANARY_PROMPT_8822";
+        let canary_secret = "CANARY_KEY_SECRET_9911";
+        let payload = format!(
+            "{canary_prompt} {canary_secret}\nsrv  server_on_li: listening on http://127.0.0.1:41234\n{canary_prompt}\n"
+        );
+        let mut cursor = std::io::Cursor::new(payload.as_bytes());
+        let (tx, rx) = oneshot::channel();
+        read_port(&mut cursor, Backend::Cpu, tx);
+        let err = rx.blocking_recv().unwrap().unwrap_err();
+        assert_eq!(err, Error::Identity);
+        let rendered = format!("{err} {err:?}");
+        assert!(!rendered.contains(canary_prompt));
+        assert!(!rendered.contains(canary_secret));
+        assert_eq!(cursor.position() as usize, payload.len());
     }
 }

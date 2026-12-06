@@ -20,8 +20,16 @@ fn linked(meta: &Metadata) -> bool {
     }
 }
 
+fn has_parent_segment(path: &Path) -> bool {
+    path.as_os_str()
+        .to_string_lossy()
+        .split(['/', '\\'])
+        .any(|seg| seg == "..")
+        || path.components().any(|c| c == Component::ParentDir)
+}
+
 fn directories(path: &Path, create: bool) -> Result<()> {
-    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
+    if !path.is_absolute() || has_parent_segment(path) {
         return Err(Error::UnsafePath);
     }
     #[cfg(windows)]
@@ -82,13 +90,21 @@ fn check_windows_name(name: &std::ffi::OsStr) -> Result<()> {
             )
         })
     });
-    if name.ends_with([' ', '.']) || name.contains(':') || device {
+    if name.ends_with([' ', '.'])
+        || name.contains(':')
+        || name.contains('/')
+        || name.contains('\\')
+        || device
+    {
         return Err(Error::UnsafePath);
     }
     Ok(())
 }
 
 fn leaf(path: &Path) -> Result<Option<Metadata>> {
+    if has_parent_segment(path) {
+        return Err(Error::UnsafePath);
+    }
     #[cfg(windows)]
     check_windows_name(path.file_name().ok_or(Error::UnsafePath)?)?;
     directories(path.parent().ok_or(Error::UnsafePath)?, false)?;
