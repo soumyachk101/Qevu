@@ -1,0 +1,157 @@
+name: Desktop CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: Arm64
+            target: aarch64-apple-darwin
+          - runner: windows-2022
+            architecture: X64
+            target: x86_64-pc-windows-msvc
+    steps:
+      - name: Check out sources
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        id: node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.22.3'
+          package-manager-cache: false
+
+      - name: Verify native architecture and prepare the pinned Rust toolchain
+        id: toolchain
+        shell: pwsh
+        run: |
+          $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($architecture.ToString() -ne '${{ matrix.architecture }}') {
+            throw "Unexpected OS architecture: $architecture"
+          }
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $compiler = rustc -vV
+          if ($compiler -notcontains 'host: ${{ matrix.target }}') {
+            throw "Unexpected Rust host: $compiler"
+          }
+          rustup component add rustfmt clippy
+
+      - name: Install locked npm dependencies
+        id: install
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Check formatting
+        id: format
+        working-directory: apps/desktop
+        run: npm run format:check
+
+      - name: Lint renderer
+        id: lint
+        working-directory: apps/desktop
+        run: npm run lint
+
+      - name: Typecheck renderer
+        id: types
+        working-directory: apps/desktop
+        run: npm run typecheck
+
+      - name: Test renderer
+        id: frontend_tests
+        working-directory: apps/desktop
+        run: npm test
+
+      - name: Build renderer
+        id: frontend_build
+        working-directory: apps/desktop
+        run: npm run build
+
+      - name: Check Rust formatting
+        id: rustfmt
+        run: cargo fmt --all -- --check
+
+      - name: Lint Rust workspace
+        id: clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test Rust workspace
+        id: rust_tests
+        run: cargo test --locked --workspace
+
+      - name: Build native release executable
+        id: native
+        working-directory: apps/desktop
+        run: npm run tauri -- build --no-bundle --target ${{ matrix.target }} -- --locked
+
+      - name: Archive macOS executable with its permissions
+        if: runner.os == 'macOS'
+        run: tar -czf "${RUNNER_TEMP}/qevu-desktop.tar.gz" -C target/aarch64-apple-darwin/release qevu-desktop
+
+      - name: Retain macOS executable
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-${{ matrix.target }}
+          path: ${{ runner.temp }}/qevu-desktop.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Retain Windows executable
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-${{ matrix.target }}
+          path: target/x86_64-pc-windows-msvc/release/qevu-desktop.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record build evidence
+        if: always()
+        shell: pwsh
+        run: |
+          @'
+          commit=${{ github.sha }}
+          target=${{ matrix.target }}
+          runner=${{ matrix.runner }}
+          runner_arch=${{ runner.arch }}
+          job_status=${{ job.status }}
+          checkout=${{ steps.checkout.outcome }}
+          node_setup=${{ steps.node.outcome }}
+          rust_toolchain_and_host=${{ steps.toolchain.outcome }}
+          npm_ci=${{ steps.install.outcome }}
+          format=${{ steps.format.outcome }}
+          lint=${{ steps.lint.outcome }}
+          typecheck=${{ steps.types.outcome }}
+          frontend_tests=${{ steps.frontend_tests.outcome }}
+          frontend_build=${{ steps.frontend_build.outcome }}
+          rustfmt=${{ steps.rustfmt.outcome }}
+          clippy=${{ steps.clippy.outcome }}
+          rust_tests=${{ steps.rust_tests.outcome }}
+          native_build=${{ steps.native.outcome }}
+          '@ | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'desktop-ci.txt')
+
+      - name: Retain build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-evidence-${{ matrix.target }}
+          path: ${{ runner.temp }}/desktop-ci.txt
+          if-no-files-found: error
+          retention-days: 14
