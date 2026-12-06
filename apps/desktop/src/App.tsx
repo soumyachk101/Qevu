@@ -1,14 +1,15 @@
 /**
- * [INPUT]: Chat, ModelManager and readAppInfo supply the desktop workflows.
- * [OUTPUT]: App opens chat and provides access to local models and package metadata.
+ * [INPUT]: Chat, model inventory, appearance preference and Rust metadata drive the desktop shell.
+ * [OUTPUT]: App opens model setup on first launch and keeps appearance and chat accessible.
  * [POS]: Root desktop view. Setup and metadata stay available during chat recovery.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
 
+import { AppearanceSettings } from "./AppearanceSettings";
 import { Chat } from "./Chat";
-import { ModelManager } from "./ModelManager";
+import { ModelManager, type TextModelStatus } from "./ModelManager";
 
 type State =
 	| { kind: "loading" }
@@ -16,6 +17,13 @@ type State =
 	| { kind: "error" };
 
 export function App() {
+	const setup = useRef<HTMLDetailsElement>(null);
+	const setupSeen = useRef(false);
+	const guideSetup = useCallback((status: TextModelStatus) => {
+		if (setupSeen.current || !setup.current) return;
+		setupSeen.current = true;
+		if (status !== "ready" && status !== "busy") setup.current.open = true;
+	}, []);
 	const [state, setState] = useState<State>({ kind: "loading" });
 
 	useEffect(() => {
@@ -42,11 +50,18 @@ export function App() {
 		<main>
 			<header className="app-heading">
 				<h1>qevu</h1>
+				<AppearanceSettings />
 			</header>
 			<Chat />
-			<details className="model-settings">
+			<details
+				ref={setup}
+				className="model-settings"
+				onToggle={() => {
+					setupSeen.current = true;
+				}}
+			>
 				<summary>Local models</summary>
-				<ModelManager />
+				<ModelManager onTextStatus={guideSetup} />
 			</details>
 			<output>
 				{state.kind === "loading" && "Reading desktop version…"}

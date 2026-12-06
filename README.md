@@ -2,6 +2,8 @@
 
 Qevu is a local-first desktop app foundation for Apple Silicon macOS and x64 Windows. A Tauri 2 window hosts a React and TypeScript interface built with Vite. The interface reads application metadata from Rust through typed IPC. The Rust host runs the bundled llama.cpp server on an authenticated loopback connection. Choose **New conversation** after installing the text model. Replies stream locally and Escape stops generation. Temporary mode holds conversation content in memory. The qualified per-request context is 4,096 tokens, with no cumulative provider quota.
 
+Press **⌘K** on macOS or **Ctrl+K** on Windows to search the current conversation history. In temporary mode, search covers only conversations from that temporary session. Assistant replies support offline Markdown and code copying. Choose **System**, **Light** or **Dark** under **Appearance**.
+
 ## Install a model
 
 Open **Local models** and choose **Download** for the text model. The native confirmation shows the filename and exact download size. To use an existing GGUF offline, choose **Import GGUF**. Qevu verifies the pinned SHA-256 before installation. After an interrupted transfer, choose **Resume download**. The optional projector has its own installation controls.

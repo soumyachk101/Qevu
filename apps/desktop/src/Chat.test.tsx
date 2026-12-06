@@ -41,6 +41,8 @@ beforeEach(() => {
 		switch (name) {
 			case "chat_list":
 				return input.temporary ? [] : [{ id: "saved", title: "Fixture chat" }];
+			case "chat_search":
+				return [{ id: "archived", title: "Older conversation" }];
 			case "chat_new":
 				return "private";
 			case "chat_history":
@@ -266,4 +268,96 @@ it("can retry an interrupted turn recovered from storage after reopening", async
 		text: "Recovered question",
 		events: sends[0].events,
 	});
+});
+
+it("opens a search match outside the recent list and retains it after a send", async () => {
+	await act(async () => root.render(<Chat />));
+	const field = container.querySelector<HTMLInputElement>(
+		"#conversation-search",
+	);
+	if (!field) throw new Error("Missing search field");
+	await act(async () => {
+		window.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "k", ctrlKey: true }),
+		);
+		Object.getOwnPropertyDescriptor(
+			HTMLInputElement.prototype,
+			"value",
+		)?.set?.call(field, "archived");
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	expect(document.activeElement).toBe(field);
+	await act(async () => {
+		await vi.waitFor(() =>
+			expect(native).toHaveBeenCalledWith("chat_search", {
+				temporary: false,
+				query: "archived",
+			}),
+		);
+	});
+	await act(async () => control("Older conversation").click());
+	expect(container.querySelector(".conversation h3")?.textContent).toBe(
+		"Older conversation",
+	);
+	await type("Hello");
+	await key("Enter");
+	const { events, finish } = sends[0];
+	await act(async () => {
+		events.onmessage({ kind: "started", runId: "older-run", sequence: 1 });
+		events.onmessage({
+			kind: "terminal",
+			outcome: "completed",
+			runId: "older-run",
+			sequence: 2,
+		});
+		finish();
+	});
+	expect(container.querySelector(".conversation h3")?.textContent).toBe(
+		"Older conversation",
+	);
+});
+
+it("collapses and reopens the sidebar, exposes accessible landmarks, and handles Cmd/Ctrl+N and Shift+Enter", async () => {
+	await act(async () => root.render(<Chat />));
+	const sidebar = container.querySelector("#chat-sidebar-panel");
+	expect(sidebar?.getAttribute("aria-label")).toBe("Conversation history");
+	expect(
+		container.querySelector(".transcript")?.getAttribute("aria-label"),
+	).toBe("Messages");
+	expect(composer().getAttribute("aria-describedby")).toBe("chat-shortcuts");
+	const activeItem = container.querySelector('[aria-current="true"]');
+	expect(activeItem?.textContent).toBe("Fixture chat");
+
+	const toggle = control("Hide sidebar");
+	expect(toggle.getAttribute("aria-expanded")).toBe("true");
+	await act(async () => toggle.click());
+	expect(container.querySelector("#chat-sidebar-panel")).toBeNull();
+	expect(control("Show sidebar").getAttribute("aria-expanded")).toBe("false");
+
+	await act(async () => {
+		window.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "n", ctrlKey: true }),
+		);
+	});
+	expect(native).toHaveBeenCalledWith("chat_new", { temporary: false });
+
+	await type("Line one");
+	await act(async () => {
+		composer().dispatchEvent(
+			new KeyboardEvent("keydown", {
+				key: "Enter",
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	expect(sends).toHaveLength(0);
+
+	await act(async () => {
+		window.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "k", ctrlKey: true }),
+		);
+	});
+	expect(container.querySelector("#chat-sidebar-panel")).not.toBeNull();
 });

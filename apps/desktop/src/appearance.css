@@ -1,0 +1,46 @@
+/**
+ * [INPUT]: AppearanceSettings writes data-theme on the document root.
+ * [OUTPUT]: Explicit palettes override the system colors from styles.css.
+ * [POS]: Styles the native appearance controls and the shell tokens they select.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+:root[data-theme="light"] {
+	color-scheme: light;
+	--surface: #f8f7fa;
+	--text: #24212b;
+	--secondary: #5b5664;
+	--accent: #66508b;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+	--surface: #1c1a20;
+	--text: #f3f0f6;
+	--secondary: #c2bccb;
+	--accent: #ccb3ed;
+}
+
+.appearance-settings {
+	min-inline-size: 0;
+	margin: 1rem 0;
+	border: 0;
+	padding: 0;
+}
+
+.appearance-settings > legend {
+	padding: 0;
+	font-weight: 600;
+}
+
+.appearance-settings > label {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.5rem 1rem 0.5rem 0;
+	cursor: pointer;
+}
+
+.appearance-settings > label > input {
+	margin: 0;
+	accent-color: var(--accent);
+}

@@ -1,0 +1,10 @@
+/**
+ * [INPUT]: ModelManager renders guidance for the text model and optional projector.
+ * [OUTPUT]: Limits setup instructions to a readable line length.
+ * [POS]: Component styles for the artifact rows in ModelManager.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.model-setup-guidance {
+	max-inline-size: 60ch;
+	line-height: 1.5;
+}

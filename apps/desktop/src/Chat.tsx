@@ -1,10 +1,18 @@
 /**
- * [INPUT]: The chat adapter supplies scoped conversations, ordered history and run events.
- * [OUTPUT]: Chat provides local conversation selection, temporary sessions and a streaming composer.
+ * [INPUT]: Native chat and search provide scoped histories, run events and search matches.
+ * [OUTPUT]: Chat presents scoped search, an offline Markdown transcript and a streaming composer.
  * [POS]: Each conversation view owns its draft and retires its channel when the selection changes.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ConversationSearch } from "./ConversationSearch";
+import {
+	lazy,
+	Suspense,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	type Budget,
 	type ChatEvent,
@@ -16,6 +24,24 @@ import {
 	sendChat,
 	stopChat,
 } from "./lib/ipc/chat";
+
+const Markdown = lazy(async () => ({
+	default: (await import("./MessageContent")).MessageContent,
+}));
+
+function AssistantText({
+	text,
+	streaming = false,
+}: {
+	text: string;
+	streaming?: boolean;
+}) {
+	return (
+		<Suspense fallback={<p>{text}</p>}>
+			<Markdown text={text} streaming={streaming} />
+		</Suspense>
+	);
+}
 
 function sendError(error: unknown) {
 	const code =
@@ -256,7 +282,11 @@ function ConversationView({
 						{message.state && message.state !== "completed" && (
 							<span className="message-state"> · {message.state}</span>
 						)}
-						<p>{message.content}</p>
+						{message.role === "assistant" ? (
+							<AssistantText text={message.content} />
+						) : (
+							<p>{message.content}</p>
+						)}
 					</article>
 				))}
 				{live && (
@@ -267,7 +297,7 @@ function ConversationView({
 						</article>
 						<article className="message">
 							<strong>Qevu</strong>
-							<p>{live.output}</p>
+							<AssistantText text={live.output} streaming />
 						</article>
 					</>
 				)}
@@ -364,9 +394,11 @@ function Conversations({ temporary }: { temporary: boolean }) {
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
+	const [sidebarOpen, setSidebarOpen] = useState(true);
 	const creatingRef = useRef(false);
 	const mounted = useRef(false);
 	const request = useRef(0);
+	const searchSelection = useRef<Conversation | null>(null);
 
 	const refresh = useCallback(async () => {
 		const version = ++request.current;
@@ -375,9 +407,14 @@ function Conversations({ temporary }: { temporary: boolean }) {
 		try {
 			const result = await listChats(temporary);
 			if (request.current !== version) return;
-			setItems(result);
+			const match = searchSelection.current;
+			const rows =
+				match && !result.some((row) => row.id === match.id)
+					? [match, ...result]
+					: result;
+			setItems(rows);
 			setSelected((id) =>
-				result.some((row) => row.id === id) ? id : (result[0]?.id ?? null),
+				rows.some((row) => row.id === id) ? id : (result[0]?.id ?? null),
 			);
 		} catch {
 			if (request.current === version) setError("Couldn't list conversations.");
@@ -409,6 +446,7 @@ function Conversations({ temporary }: { temporary: boolean }) {
 				{ id, title: "New conversation" },
 				...rows.filter((row) => row.id !== id),
 			]);
+			searchSelection.current = null;
 			setSelected(id);
 		} catch {
 			if (mounted.current)
@@ -421,6 +459,19 @@ function Conversations({ temporary }: { temporary: boolean }) {
 
 	useEffect(() => {
 		function shortcut(event: KeyboardEvent) {
+			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+				event.preventDefault();
+				const search = document.getElementById("conversation-search");
+				if (search) {
+					search.focus();
+				} else {
+					setSidebarOpen(true);
+					requestAnimationFrame(() =>
+						document.getElementById("conversation-search")?.focus(),
+					);
+				}
+				return;
+			}
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
 				event.preventDefault();
 				if (!event.repeat) void create();
@@ -432,35 +483,71 @@ function Conversations({ temporary }: { temporary: boolean }) {
 
 	const conversation = items.find((row) => row.id === selected);
 	return (
-		<div className="chat-layout">
-			<aside className="chat-sidebar" aria-label="Conversation history">
-				<h3>{temporary ? "Temporary conversations" : "Saved conversations"}</h3>
-				<button type="button" disabled={creating || loading} onClick={create}>
-					New conversation
+		<div
+			className={
+				sidebarOpen ? "chat-layout" : "chat-layout chat-layout-collapsed"
+			}
+		>
+			<div className="chat-toolbar">
+				<button
+					type="button"
+					aria-expanded={sidebarOpen}
+					aria-controls="chat-sidebar-panel"
+					onClick={() => setSidebarOpen((open) => !open)}
+				>
+					{sidebarOpen ? "Hide sidebar" : "Show sidebar"}
 				</button>
-				{loading && <p role="status">Loading conversations…</p>}
-				{error && (
-					<p role="alert">
-						{error}{" "}
-						<button type="button" onClick={refresh}>
-							Reload list
-						</button>
-					</p>
-				)}
-				<ul>
-					{items.map((row) => (
-						<li key={row.id}>
-							<button
-								type="button"
-								aria-current={row.id === selected ? "true" : undefined}
-								onClick={() => setSelected(row.id)}
-							>
-								{row.title || "New conversation"}
+			</div>
+			{sidebarOpen && (
+				<aside
+					id="chat-sidebar-panel"
+					className="chat-sidebar"
+					aria-label="Conversation history"
+				>
+					<h3>
+						{temporary ? "Temporary conversations" : "Saved conversations"}
+					</h3>
+					<button type="button" disabled={creating || loading} onClick={create}>
+						New conversation
+					</button>
+					<ConversationSearch
+						temporary={temporary}
+						onSelect={(id, title) => {
+							const row = { id, title };
+							searchSelection.current = row;
+							setItems((items) =>
+								items.some((item) => item.id === id) ? items : [row, ...items],
+							);
+							setSelected(id);
+						}}
+					/>
+					{loading && <p role="status">Loading conversations…</p>}
+					{error && (
+						<p role="alert">
+							{error}{" "}
+							<button type="button" onClick={refresh}>
+								Reload list
 							</button>
-						</li>
-					))}
-				</ul>
-			</aside>
+						</p>
+					)}
+					<ul>
+						{items.map((row) => (
+							<li key={row.id}>
+								<button
+									type="button"
+									aria-current={row.id === selected ? "true" : undefined}
+									onClick={() => {
+										searchSelection.current = row;
+										setSelected(row.id);
+									}}
+								>
+									{row.title || "New conversation"}
+								</button>
+							</li>
+						))}
+					</ul>
+				</aside>
+			)}
 			{conversation ? (
 				<ConversationView
 					key={conversation.id}

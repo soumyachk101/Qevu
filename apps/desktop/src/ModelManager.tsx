@@ -1,6 +1,6 @@
 /**
  * [INPUT]: The models IPC adapter supplies inventory, command results and transfer progress.
- * [OUTPUT]: ModelManager displays the pinned artifacts and their installation controls.
+ * [OUTPUT]: ModelManager guides installation and reports the text model's inventory status.
  * [POS]: Desktop model provisioning view. Each row owns its transfer and cancellation state.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,8 +13,22 @@ import {
 	removeModel,
 	transferModel,
 } from "./lib/ipc/models";
+import "./model-setup.css";
 
 type Action = "download" | "import" | "remove";
+export type TextModelStatus = ModelRow["status"]["kind"] | "unavailable";
+
+const textGuidance = {
+	missing:
+		"To start a chat, download the text model or import the matching GGUF file offline. Qevu asks for permission before downloading.",
+	partial:
+		"Resume the download to use the bytes already saved, or import the complete GGUF file offline.",
+	corrupt:
+		"Replace the corrupt text model with a fresh download or import a matching GGUF file.",
+	busy: "The text model is in use. Refresh its status when the current operation finishes.",
+	ready:
+		"Your text model is verified. Open a chat and send your first message.",
+};
 
 const errors: Record<string, string> = {
 	Busy: "Model files are in use. Try again when the current operation finishes.",
@@ -149,6 +163,14 @@ function Artifact({
 	return (
 		<section className="artifact" aria-labelledby={`model-${role}`}>
 			<h3 id={`model-${role}`}>{title}</h3>
+			{role === "text" && !action && !inventoryFailed && (
+				<p className="model-setup-guidance">{textGuidance[status.kind]}</p>
+			)}
+			{role === "projector" && (
+				<p className="model-setup-guidance">
+					The projector is for image input. You can skip it for text chat.
+				</p>
+			)}
 			<p className="filename">{model.name}</p>
 			<p>
 				Expected size {size(model.bytes)} ({model.bytes.toLocaleString()} bytes){" "}
@@ -213,7 +235,11 @@ function Artifact({
 	);
 }
 
-export function ModelManager() {
+export function ModelManager({
+	onTextStatus,
+}: {
+	onTextStatus?: (status: TextModelStatus) => void;
+}) {
 	const [models, setModels] = useState<ModelRow[]>([]);
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(true);
@@ -232,7 +258,11 @@ export function ModelManager() {
 					const rows = await listModels();
 					if (!requested.current) {
 						setModels(rows);
-						setError("");
+						setError(
+							rows.some((model) => model.role === "text")
+								? ""
+								: "The inventory is missing the text model. Refresh its status to try again.",
+						);
 					}
 				} catch (cause) {
 					if (!requested.current) setError(describeError(cause));
@@ -245,8 +275,15 @@ export function ModelManager() {
 	}, []);
 
 	useEffect(() => {
-		void refresh();
+		if (!pending.current) void refresh();
 	}, [refresh]);
+
+	const textStatus = error
+		? "unavailable"
+		: models.find((model) => model.role === "text")?.status.kind;
+	useEffect(() => {
+		if (textStatus) onTextStatus?.(textStatus);
+	}, [onTextStatus, textStatus]);
 
 	return (
 		<section className="models" aria-labelledby="models-title">
