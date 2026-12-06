@@ -22,6 +22,7 @@ pub(crate) async fn chat_send(
     temporary: bool,
     conversation_id: String,
     text: String,
+    branch_id: Option<String>,
     events: Channel<ChatEvent>,
     project_id: Option<String>,
 ) -> Result<(), String> {
@@ -59,6 +60,12 @@ pub(crate) async fn chat_send(
         }
         _ => None,
     };
+    let branch = match branch_id {
+        Some(raw) if !raw.trim().is_empty() => {
+            Uuid::parse_str(&raw).map_err(|_| "Invalid branch")?
+        }
+        _ => conversation,
+    };
     let state = app.state::<ManagedRuntime>();
     let mut current = state.try_lock().map_err(|_| "Runtime busy")?;
     let store = app.state::<Conversations>().selected(temporary).clone();
@@ -80,6 +87,7 @@ pub(crate) async fn chat_send(
         TurnInput {
             temporary,
             conversation,
+            branch,
             text,
             retrieval,
         },
@@ -110,6 +118,7 @@ pub(crate) async fn chat_send(
 struct TurnInput {
     temporary: bool,
     conversation: Uuid,
+    branch: Uuid,
     text: String,
     retrieval: Option<(String, RetrievalAttachment)>,
 }
@@ -124,6 +133,7 @@ async fn start_turn(
     let TurnInput {
         temporary,
         conversation,
+        branch,
         text,
         retrieval,
     } = input;
@@ -131,10 +141,33 @@ async fn start_turn(
         Some((system_prompt, attachment)) => (Some(system_prompt), Some(attachment)),
         None => (None, None),
     };
-    let ctx = {
+    let (mut ctx, branch_recent) = {
         let db = store.lock().map_err(|_| "Storage")?;
-        memory::prepare_chat_context(&db, temporary, conversation, &text)?
+        let ctx = memory::prepare_chat_context(&db, temporary, conversation, &text)?;
+        let branch_recent = if branch != conversation {
+            Some(
+                db.recent_turns_on_branch(conversation, branch, 31)
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            None
+        };
+        (ctx, branch_recent)
     };
+    if let Some(recent) = branch_recent {
+        ctx.older_count = recent.omitted;
+        ctx.recent_messages = Vec::with_capacity(recent.pairs.len() * 2);
+        for (user, assistant) in recent.pairs {
+            ctx.recent_messages.push(Message {
+                role: Role::User,
+                content: user,
+            });
+            ctx.recent_messages.push(Message {
+                role: Role::Assistant,
+                content: assistant,
+            });
+        }
+    }
     let mut initial_messages = ctx.build_messages(&text, None);
     merge_rag_system_prompt(&mut initial_messages, rag_prompt.as_deref());
     let (mut request, mut budget) = runtime
@@ -210,7 +243,7 @@ async fn start_turn(
             store,
             budget,
             attachment,
-            |db| db.start_run(conversation, &text, "gemma-4-E2B-it"),
+            |db| db.start_run_on_branch(conversation, branch, &text, "gemma-4-E2B-it"),
             sink,
         )
         .map_err(|e| format!("{e:?}"))
@@ -284,8 +317,11 @@ mod tests {
             .await
             .unwrap();
         let root = tempfile::tempdir().unwrap();
-        let stores =
-            Conversations::new(Store::open(&root.path().join("test.sqlite3")).unwrap()).unwrap();
+        let stores = Conversations::new(
+            Store::open(&root.path().join("test.sqlite3")).unwrap(),
+            root.path().to_path_buf(),
+        )
+        .unwrap();
         let store = stores.selected(false).clone();
         let id = store
             .lock()
@@ -306,6 +342,7 @@ mod tests {
                 TurnInput {
                     temporary: false,
                     conversation: id,
+                    branch: id,
                     text: prompt.into(),
                     retrieval: None,
                 },

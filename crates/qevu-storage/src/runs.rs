@@ -13,6 +13,16 @@ impl Store {
         prompt: &str,
         model: &str,
     ) -> Result<StartedRun> {
+        self.start_run_on_branch(conversation, conversation, prompt, model)
+    }
+
+    pub fn start_run_on_branch(
+        &mut self,
+        conversation: Uuid,
+        branch: Uuid,
+        prompt: &str,
+        model: &str,
+    ) -> Result<StartedRun> {
         validate_text(prompt, MAX_MESSAGE_BYTES)?;
         validate_text(model, 256)?;
         let tx = self.db.transaction()?;
@@ -32,21 +42,34 @@ impl Store {
         {
             return Err(Error::NotFound);
         }
-        let previous: Option<(Uuid, i64)> = tx
+        let ancestor: Option<Uuid> = tx
             .query_row(
-                "SELECT id,ordinal FROM messages WHERE conversation_id=?1
-                 ORDER BY ordinal DESC LIMIT 1",
-                [conversation],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                "SELECT ancestor_message_id FROM branches WHERE conversation_id=?1 AND id=?2",
+                params![conversation, branch],
+                |row| row.get(0),
             )
-            .optional()?;
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        let branch_tip: Option<Uuid> = tx
+            .query_row(
+                "SELECT id FROM messages WHERE conversation_id=?1 AND branch_id=?2
+                 ORDER BY ordinal DESC LIMIT 1",
+                params![conversation, branch],
+                |row| row.get(0),
+            )
+            .optional()?
+            .or(ancestor);
+        let max_ordinal: i64 = tx.query_row(
+            "SELECT coalesce(max(ordinal), 0) FROM messages WHERE conversation_id=?1",
+            [conversation],
+            |row| row.get(0),
+        )?;
         let run = StartedRun {
             id: Uuid::new_v4(),
             user_message_id: Uuid::new_v4(),
             assistant_message_id: Uuid::new_v4(),
         };
-        let ordinal = previous.map_or(0, |p| p.1);
-        if ordinal == 0 {
+        if max_ordinal == 0 {
             let title: String = prompt
                 .trim()
                 .lines()
@@ -62,9 +85,17 @@ impl Store {
         }
         tx.execute(
             "INSERT INTO messages(id,conversation_id,branch_id,parent_id,ordinal,role,content,created_at)
-             VALUES(?1,?2,?2,?3,?4+1,'user',?5,?6),(?7,?2,?2,?1,?4+2,'assistant','',?6)",
-            params![run.user_message_id, conversation, previous.map(|p| p.0), ordinal,
-                prompt, now, run.assistant_message_id],
+             VALUES(?1,?2,?3,?4,?5+1,'user',?6,?7),(?8,?2,?3,?1,?5+2,'assistant','',?7)",
+            params![
+                run.user_message_id,
+                conversation,
+                branch,
+                branch_tip,
+                max_ordinal,
+                prompt,
+                now,
+                run.assistant_message_id
+            ],
         )?;
         tx.execute(
             "INSERT INTO runs(id,message_id,model_id,state,started_at)

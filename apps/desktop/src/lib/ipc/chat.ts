@@ -26,6 +26,7 @@ export interface VerifiedCitation {
 }
 
 export interface Message {
+	id?: string;
 	ordinal: number;
 	role: "user" | "assistant";
 	content: string;
@@ -66,11 +67,13 @@ export function historyPage(
 	temporary: boolean,
 	conversationId: string,
 	afterOrdinal: number,
+	branchId?: string,
 ) {
 	return invoke<Message[]>("chat_history", {
 		temporary,
 		conversationId,
 		afterOrdinal,
+		...(branchId ? { branchId } : {}),
 	});
 }
 
@@ -80,6 +83,7 @@ export function sendChat(
 	text: string,
 	onEvent: (event: ChatEvent) => void,
 	projectId?: string | null,
+	branchId?: string,
 ) {
 	const events = new Channel<ChatEvent>();
 	events.onmessage = onEvent;
@@ -90,6 +94,7 @@ export function sendChat(
 		events,
 	};
 	if (projectId) payload.projectId = projectId;
+	if (branchId) payload.branchId = branchId;
 	return invoke<void>("chat_send", payload);
 }
 

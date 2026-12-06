@@ -105,18 +105,58 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Ordinals start at one. Pass zero to read the first page.
+    /// Ordinals start at one. Pass zero to read the first page of the root branch.
     pub fn history(&self, id: Uuid, after_ordinal: i64, limit: u32) -> Result<Vec<Message>> {
+        self.lineage_history(id, id, after_ordinal, limit)
+    }
+
+    /// Read ordered messages along a specific branch's ancestry chain.
+    pub fn branch_history(
+        &self,
+        conversation: Uuid,
+        branch: Uuid,
+        after_ordinal: i64,
+        limit: u32,
+    ) -> Result<Vec<Message>> {
+        self.require_branch(conversation, branch)?;
+        self.lineage_history(conversation, branch, after_ordinal, limit)
+    }
+
+    fn lineage_history(
+        &self,
+        conversation: Uuid,
+        branch: Uuid,
+        after_ordinal: i64,
+        limit: u32,
+    ) -> Result<Vec<Message>> {
         validate_page(limit)?;
         if after_ordinal < 0 {
             return Err(Error::InvalidInput);
         }
         let mut stmt = self.db.prepare_cached(
-            "SELECT m.id,parent_id,ordinal,role,content,created_at,r.id,r.state
-             FROM messages m LEFT JOIN runs r ON r.message_id=m.id
-             WHERE conversation_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT ?3",
+            "WITH RECURSIVE lineage(id, parent_id) AS (
+                SELECT m.id, m.parent_id
+                FROM messages m
+                WHERE m.conversation_id = ?1
+                  AND m.id = coalesce(
+                      (SELECT id FROM messages WHERE conversation_id = ?1 AND branch_id = ?2 ORDER BY ordinal DESC LIMIT 1),
+                      (SELECT ancestor_message_id FROM branches WHERE conversation_id = ?1 AND id = ?2)
+                  )
+                UNION ALL
+                SELECT m.id, m.parent_id
+                FROM messages m
+                JOIN lineage l ON m.id = l.parent_id
+                WHERE m.conversation_id = ?1
+            )
+            SELECT m.id, m.branch_id, m.parent_id, m.ordinal, m.role, m.content, m.created_at, r.id, r.state
+            FROM lineage l
+            JOIN messages m ON m.conversation_id = ?1 AND m.id = l.id
+            LEFT JOIN runs r ON r.message_id = m.id
+            WHERE m.ordinal > ?3
+            ORDER BY m.ordinal ASC
+            LIMIT ?4",
         )?;
-        let rows = stmt.query_map(params![id, after_ordinal, limit], message)?;
+        let rows = stmt.query_map(params![conversation, branch, after_ordinal, limit], message)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -135,22 +175,67 @@ impl Store {
 
     /// Read before starting the next run so that it does not count as omitted history.
     pub fn recent_turns(&self, id: Uuid, limit: u32) -> Result<RecentTurns> {
+        self.recent_turns_on_branch(id, id, limit)
+    }
+
+    /// Read completed (user, assistant) pairs along a branch's ancestry chain.
+    pub fn recent_turns_on_branch(
+        &self,
+        conversation: Uuid,
+        branch: Uuid,
+        limit: u32,
+    ) -> Result<RecentTurns> {
         validate_page(limit)?;
-        self.require_conversation(id)?;
-        // start_run appends two consecutive ordinals atomically; max uses the ordinal index.
+        self.require_branch(conversation, branch)?;
         let total: i64 = self.db.query_row(
-            "SELECT coalesce(max(ordinal), 0) / 2 FROM messages WHERE conversation_id=?1",
-            [id],
+            "WITH RECURSIVE lineage(id, parent_id) AS (
+                SELECT m.id, m.parent_id
+                FROM messages m
+                WHERE m.conversation_id = ?1
+                  AND m.id = coalesce(
+                      (SELECT id FROM messages WHERE conversation_id = ?1 AND branch_id = ?2 ORDER BY ordinal DESC LIMIT 1),
+                      (SELECT ancestor_message_id FROM branches WHERE conversation_id = ?1 AND id = ?2)
+                  )
+                UNION ALL
+                SELECT m.id, m.parent_id
+                FROM messages m
+                JOIN lineage l ON m.id = l.parent_id
+                WHERE m.conversation_id = ?1
+            )
+            SELECT count(*) FROM lineage l
+            JOIN messages m ON m.conversation_id = ?1 AND m.id = l.id
+            WHERE m.role = 'assistant'",
+            params![conversation, branch],
             |row| row.get(0),
         )?;
         let mut stmt = self.db.prepare_cached(
-            "SELECT u.content, a.content FROM messages a
-             JOIN runs r ON r.message_id=a.id AND r.state='completed'
-             JOIN messages u ON u.conversation_id=a.conversation_id AND u.id=a.parent_id
-             WHERE a.conversation_id=?1 AND a.role='assistant' AND u.role='user'
-             ORDER BY a.ordinal DESC LIMIT ?2",
+            "WITH RECURSIVE lineage(id, parent_id) AS (
+                SELECT m.id, m.parent_id
+                FROM messages m
+                WHERE m.conversation_id = ?1
+                  AND m.id = coalesce(
+                      (SELECT id FROM messages WHERE conversation_id = ?1 AND branch_id = ?2 ORDER BY ordinal DESC LIMIT 1),
+                      (SELECT ancestor_message_id FROM branches WHERE conversation_id = ?1 AND id = ?2)
+                  )
+                UNION ALL
+                SELECT m.id, m.parent_id
+                FROM messages m
+                JOIN lineage l ON m.id = l.parent_id
+                WHERE m.conversation_id = ?1
+            )
+            SELECT u.content, a.content
+            FROM lineage la
+            JOIN messages a ON a.conversation_id = ?1 AND a.id = la.id
+            JOIN runs r ON r.message_id = a.id AND r.state = 'completed'
+            JOIN lineage lu ON lu.id = a.parent_id
+            JOIN messages u ON u.conversation_id = a.conversation_id AND u.id = lu.id
+            WHERE a.role = 'assistant' AND u.role = 'user'
+            ORDER BY a.ordinal DESC
+            LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![id, limit], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let rows = stmt.query_map(params![conversation, branch, limit], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
         let mut pairs = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         pairs.reverse();
         Ok(RecentTurns {
@@ -205,10 +290,10 @@ impl Store {
 }
 
 fn message(row: &Row<'_>) -> rusqlite::Result<Message> {
-    let (role, run) = match row.get::<_, String>(3)?.as_str() {
+    let (role, run) = match row.get::<_, String>(4)?.as_str() {
         "user" => (Role::User, None),
         "assistant" => {
-            let state = match row.get::<_, String>(7)?.as_str() {
+            let state = match row.get::<_, String>(8)?.as_str() {
                 "running" => RunState::Running,
                 "completed" => RunState::Completed,
                 "cancelled" => RunState::Cancelled,
@@ -216,17 +301,18 @@ fn message(row: &Row<'_>) -> rusqlite::Result<Message> {
                 "interrupted" => RunState::Interrupted,
                 _ => return Err(rusqlite::Error::InvalidQuery),
             };
-            (Role::Assistant, Some((row.get(6)?, state)))
+            (Role::Assistant, Some((row.get(7)?, state)))
         }
         _ => return Err(rusqlite::Error::InvalidQuery),
     };
     Ok(Message {
         id: row.get(0)?,
-        parent_id: row.get(1)?,
-        ordinal: row.get(2)?,
+        branch_id: row.get(1)?,
+        parent_id: row.get(2)?,
+        ordinal: row.get(3)?,
         role,
-        content: row.get(4)?,
-        created_at: row.get(5)?,
+        content: row.get(5)?,
+        created_at: row.get(6)?,
         run,
     })
 }

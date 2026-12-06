@@ -108,6 +108,13 @@ pub(crate) struct Coordinator {
 }
 
 impl Coordinator {
+    pub(crate) fn is_busy(&self) -> bool {
+        self.active
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(true)
+    }
+
     /// Call with the store unlocked. begin chooses the host's send or retry transaction.
     /// The sink must enqueue in order and return promptly, returning Err on backpressure.
     pub(crate) fn start(

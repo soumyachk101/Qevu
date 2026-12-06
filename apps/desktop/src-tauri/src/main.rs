@@ -8,6 +8,7 @@
     windows_subsystem = "windows"
 )]
 
+mod branches_backup;
 mod chat;
 mod chat_run;
 mod conversation_search;
@@ -47,7 +48,7 @@ fn main() {
             }
             builder.create(&directory)?;
             let store = Store::open(&directory.join("conversations.sqlite3"))?;
-            app.manage(conversations::Conversations::new(store)?);
+            app.manage(conversations::Conversations::new(store, directory)?);
             app.manage(models::Models::new(qevu_models::ModelManager::open(
                 &app.path().app_local_data_dir()?,
             )?));
@@ -64,6 +65,13 @@ fn main() {
             conversations::chat_list,
             conversations::chat_history,
             conversation_search::chat_search,
+            branches_backup::branch_list,
+            branches_backup::branch_create,
+            branches_backup::branch_delete,
+            branches_backup::branch_export,
+            branches_backup::backup_list,
+            branches_backup::backup_export,
+            branches_backup::backup_restore,
             chat::chat_send,
             chat::chat_stop,
             memory::memory_enabled,
