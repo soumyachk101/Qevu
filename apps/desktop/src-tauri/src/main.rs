@@ -23,6 +23,7 @@ mod runtime;
 mod security_audit;
 mod tools;
 mod voice;
+mod web;
 
 use qevu_core::AppInfo;
 use qevu_storage::Store;
@@ -113,7 +114,9 @@ fn main() {
             voice::voice_start_recording,
             voice::voice_stop_recording,
             voice::voice_cancel_recording,
-            voice::voice_speak_text
+            voice::voice_speak_text,
+            web::web_fetch_url,
+            web::web_search
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Qevu desktop")

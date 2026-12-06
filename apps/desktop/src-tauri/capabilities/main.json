@@ -54,6 +54,8 @@
     "allow-voice-start-recording",
     "allow-voice-stop-recording",
     "allow-voice-cancel-recording",
-    "allow-voice-speak-text"
+    "allow-voice-speak-text",
+    "allow-web-fetch-url",
+    "allow-web-search"
   ]
 }

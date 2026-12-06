@@ -55,6 +55,8 @@ fn main() {
         "voice_stop_recording",
         "voice_cancel_recording",
         "voice_speak_text",
+        "web_fetch_url",
+        "web_search",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to prepare Qevu desktop resources");

@@ -2659,6 +2659,7 @@ dependencies = [
  "qevu-retrieval",
  "qevu-storage",
  "qevu-tools",
+ "qevu-web",
  "rfd",
  "serde",
  "serde_json",
@@ -2759,6 +2760,20 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "qevu-web"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "http",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
 ]
 
 [[package]]
