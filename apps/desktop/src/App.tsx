@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { BackupPanel } from "./BackupPanel";
 import { Chat } from "./Chat";
 import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
 import type { VerifiedCitation } from "./lib/ipc/chat";
@@ -28,6 +29,7 @@ export function App() {
 		if (status !== "ready" && status !== "busy") setup.current.open = true;
 	}, []);
 	const [state, setState] = useState<State>({ kind: "loading" });
+	const [workspaceRevision, setWorkspaceRevision] = useState(0);
 	const [selectedProject, setSelectedProject] = useState<Project | null>(null);
 	const [citationTarget, setCitationTarget] = useState<CitationTarget | null>(
 		null,
@@ -72,6 +74,7 @@ export function App() {
 				<AppearanceSettings />
 			</header>
 			<Chat
+				key={workspaceRevision}
 				selectedProjectId={selectedProject?.id ?? null}
 				selectedProjectName={selectedProject?.name ?? null}
 				onOpenCitation={openCitation}
@@ -98,6 +101,12 @@ export function App() {
 			<details className="tools-settings">
 				<summary>Local tools</summary>
 				<ToolsPanel />
+			</details>
+			<details className="backup-panel">
+				<summary>Backup &amp; recovery</summary>
+				<BackupPanel
+					onRestored={() => setWorkspaceRevision((value) => value + 1)}
+				/>
 			</details>
 			<output>
 				{state.kind === "loading" && "Reading desktop version…"}

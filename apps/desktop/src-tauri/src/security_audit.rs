@@ -101,6 +101,13 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
         "allow-chat-list",
         "allow-chat-history",
         "allow-chat-search",
+        "allow-branch-list",
+        "allow-branch-create",
+        "allow-branch-delete",
+        "allow-branch-export",
+        "allow-backup-list",
+        "allow-backup-export",
+        "allow-backup-restore",
         "allow-chat-send",
         "allow-chat-stop",
         "allow-memory-enabled",
@@ -215,7 +222,7 @@ fn canary_child_process() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let durable = Store::open(&root.join("history.sqlite")).unwrap();
-    let conversations = Conversations::new(durable).unwrap();
+    let conversations = Conversations::new(durable, root.clone()).unwrap();
 
     // Exercise temporary and durable error paths with synthetic canaries.
     for temporary in [false, true] {

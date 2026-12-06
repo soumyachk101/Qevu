@@ -59,7 +59,7 @@ mod tests {
     fn returns_only_existing_rows_from_the_selected_store() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("history.db")).unwrap();
-        let state = Conversations::new(store).unwrap();
+        let state = Conversations::new(store, dir.path().to_path_buf()).unwrap();
         let mut expected = Vec::new();
         for (temporary, title) in [(false, "Shared saved"), (true, "Shared temporary")] {
             let id = state

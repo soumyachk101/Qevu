@@ -7,20 +7,27 @@ use crate::projects::Projects;
 use qevu_retrieval::VerifiedCitation;
 use qevu_storage::{Error, Result as StoreResult, Role, RunState, Store, Uuid, MAX_PAGE};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 
 pub(crate) struct Conversations {
+    workspace_dir: PathBuf,
     durable: Arc<Mutex<Store>>,
     temporary: Arc<Mutex<Store>>,
 }
 
 impl Conversations {
-    pub(crate) fn new(durable: Store) -> StoreResult<Self> {
+    pub(crate) fn new(durable: Store, workspace_dir: PathBuf) -> StoreResult<Self> {
         Ok(Self {
+            workspace_dir,
             durable: Arc::new(Mutex::new(durable)),
             temporary: Arc::new(Mutex::new(Store::temporary()?)),
         })
+    }
+
+    pub(crate) fn workspace_dir(&self) -> &Path {
+        &self.workspace_dir
     }
 
     pub fn selected(&self, temporary: bool) -> &Arc<Mutex<Store>> {
@@ -31,7 +38,7 @@ impl Conversations {
         }
     }
 
-    fn store(&self, temporary: bool) -> StoreResult<MutexGuard<'_, Store>> {
+    pub(crate) fn store(&self, temporary: bool) -> StoreResult<MutexGuard<'_, Store>> {
         self.selected(temporary).lock().map_err(|_| Error::Storage)
     }
 }
@@ -45,6 +52,7 @@ pub(crate) struct ConversationRow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryRow {
+    id: String,
     ordinal: i64,
     role: &'static str,
     content: String,
@@ -87,13 +95,20 @@ pub(crate) fn chat_history(
     temporary: bool,
     conversation_id: String,
     after_ordinal: i64,
+    branch_id: Option<String>,
 ) -> Result<Vec<HistoryRow>, String> {
     let id = Uuid::parse_str(&conversation_id).map_err(|_| Error::InvalidInput.to_string())?;
+    let branch = match branch_id {
+        Some(raw) if !raw.trim().is_empty() => {
+            Uuid::parse_str(&raw).map_err(|_| Error::InvalidInput.to_string())?
+        }
+        _ => id,
+    };
     let rows = state
         .store(temporary)
         .and_then(|store| {
             store.require_conversation(id)?;
-            let messages = store.history(id, after_ordinal, MAX_PAGE)?;
+            let messages = store.branch_history(id, branch, after_ordinal, MAX_PAGE)?;
             messages
                 .into_iter()
                 .map(|m| {
@@ -113,6 +128,7 @@ pub(crate) fn chat_history(
     Ok(rows
         .into_iter()
         .map(|(m, citations)| HistoryRow {
+            id: m.id.to_string(),
             ordinal: m.ordinal,
             role: match m.role {
                 Role::User => "user",

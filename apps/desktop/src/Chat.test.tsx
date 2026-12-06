@@ -447,3 +447,96 @@ it("sends selected projectId and opens verified citation links", async () => {
 	await act(async () => link.click());
 	expect(opened).toEqual(["S1"]);
 });
+
+it("creates branches, exports with plaintext warning, and deletes child branches", async () => {
+	const branchList: import("./lib/ipc/backup").Branch[] = [
+		{
+			id: "saved",
+			conversationId: "saved",
+			ancestorMessageId: null,
+			ancestorOrdinal: null,
+			isRoot: true,
+			ownMessages: 2,
+			createdAt: 1,
+			preview: "Root",
+		},
+	];
+	history = [
+		{ id: "m1", ordinal: 1, role: "user", content: "Root prompt", state: null },
+		{
+			id: "m2",
+			ordinal: 2,
+			role: "assistant",
+			content: "Root answer",
+			state: "completed",
+		},
+	];
+	native.mockImplementation(async (name, args) => {
+		const input = (args ?? {}) as Record<string, unknown>;
+		switch (name) {
+			case "chat_list":
+				return input.temporary ? [] : [{ id: "saved", title: "Fixture chat" }];
+			case "chat_history":
+				return input.branchId === "b1"
+					? [
+							...history,
+							{
+								id: "m3",
+								ordinal: 3,
+								role: "user",
+								content: "Alt prompt",
+								state: null,
+							},
+						].filter((r) => r.ordinal > Number(input.afterOrdinal))
+					: history.filter((r) => r.ordinal > Number(input.afterOrdinal));
+			case "branch_list":
+				return branchList;
+			case "branch_create":
+				branchList.push({
+					id: "b1",
+					conversationId: "saved",
+					ancestorMessageId: "m2",
+					ancestorOrdinal: 2,
+					isRoot: false,
+					ownMessages: 1,
+					createdAt: 2,
+					preview: "Alt",
+				});
+				return "b1";
+			case "branch_export":
+				return {
+					warning: "Plaintext export warning: unencrypted file.",
+					format: input.format,
+					content: "# Exported\nRoot answer",
+				};
+			case "branch_delete":
+				branchList.splice(1, 1);
+				return;
+			default:
+				throw new Error(`Unexpected fixture command ${name}`);
+		}
+	});
+
+	await act(async () => root.render(<Chat />));
+	const branchButtons = Array.from(container.querySelectorAll("button")).filter(
+		(btn) => btn.textContent === "Branch from message",
+	);
+	await act(async () => branchButtons[1]?.click());
+	expect(container.textContent).toContain("Alt prompt");
+
+	await act(async () => control("Export Markdown").click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+		"Plaintext export warning",
+	);
+	expect(
+		(
+			container.querySelector(
+				'textarea[aria-label="Plaintext export content"]',
+			) as HTMLTextAreaElement
+		).value,
+	).toContain("# Exported");
+
+	await act(async () => control("Delete branch").click());
+	expect(container.textContent).not.toContain("Alt prompt");
+	expect(container.textContent).toContain("Root answer");
+});

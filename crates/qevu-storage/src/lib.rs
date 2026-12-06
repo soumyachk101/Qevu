@@ -3,11 +3,16 @@
 //! [POS]: Connection setup, migration and recovery precede access to history or runs.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
+mod backup;
+mod branches;
+mod export;
 mod history;
 mod memory;
 mod runs;
 mod types;
 
+pub use backup::{stage_and_restore_backup, BackupManifest, KdfParameters, BACKUP_FORMAT_VERSION};
+pub use export::{EXPORT_VERSION, PLAINTEXT_EXPORT_WARNING};
 pub use history::{CompletedTurn, HistoryCursor, RecentTurns};
 pub use memory::{
     detect_contradictions, strip_hidden_reasoning, MemoryContradiction, MemoryFact, StoredSummary,

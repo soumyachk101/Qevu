@@ -141,7 +141,11 @@ impl Store {
                 out.push_str(&conversation.to_string());
                 out.push_str("`\n- Branch ID: `");
                 out.push_str(&branch.to_string());
-                out.push_str(if is_root { "` (Main)\n" } else { "` (Branch)\n" });
+                out.push_str(if is_root {
+                    "` (Main)\n"
+                } else {
+                    "` (Branch)\n"
+                });
                 if let Some(ancestor) = ancestor_message_id {
                     out.push_str("- Ancestor message ID: `");
                     out.push_str(&ancestor.to_string());
@@ -285,7 +289,12 @@ fn redact_url_credentials(input: &str) -> String {
             let authority_start = i + slen;
             let tail = &input[authority_start..];
             let authority_end = tail
-                .find(|c: char| matches!(c, '/' | '?' | '#' | ' ' | '\t' | '\n' | '\r' | '"' | '\'' | ')'))
+                .find(|c: char| {
+                    matches!(
+                        c,
+                        '/' | '?' | '#' | ' ' | '\t' | '\n' | '\r' | '"' | '\'' | ')'
+                    )
+                })
                 .unwrap_or(tail.len());
             let authority = &tail[..authority_end];
             if let Some(at_pos) = authority.rfind('@') {
@@ -340,8 +349,7 @@ fn redact_kv_line(line: &str) -> String {
                 let rest = &line[after_key..];
                 let sep_len = if rest.starts_with('=') {
                     Some(1)
-                } else if rest.starts_with(':') {
-                    let after_colon = &rest[1..];
+                } else if let Some(after_colon) = rest.strip_prefix(':') {
                     let spaces = after_colon.len() - after_colon.trim_start_matches(' ').len();
                     Some(1 + spaces)
                 } else {

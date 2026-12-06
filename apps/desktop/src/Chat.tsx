@@ -15,6 +15,14 @@ import {
 	useState,
 } from "react";
 import {
+	type Branch,
+	type ExportPayload,
+	createBranch,
+	deleteBranch,
+	exportBranch,
+	listBranches,
+} from "./lib/ipc/backup";
+import {
 	type Budget,
 	type ChatEvent,
 	type Conversation,
@@ -128,11 +136,28 @@ function ConversationView({
 	const [notice, setNotice] = useState("");
 	const [retryText, setRetryText] = useState("");
 	const [budget, setBudget] = useState<Budget | null>(null);
+	const [branches, setBranches] = useState<Branch[]>([]);
+	const [branchId, setBranchId] = useState(conversation.id);
+	const [exportPreview, setExportPreview] = useState<ExportPayload | null>(
+		null,
+	);
 	const run = useRef<Run | null>(null);
 	const historyVersion = useRef(0);
 	const transcript = useRef<HTMLElement>(null);
 	const nearBottom = useRef(true);
 	const id = conversation.id;
+
+	const loadBranches = useCallback(async () => {
+		try {
+			const rows = await listBranches(temporary, id);
+			setBranches(rows);
+			setBranchId((prev) =>
+				rows.some((row) => row.id === prev) ? prev : (rows[0]?.id ?? id),
+			);
+		} catch {
+			// Ignore when host fixture does not implement branch commands.
+		}
+	}, [temporary, id]);
 
 	const loadHistory = useCallback(async () => {
 		const version = ++historyVersion.current;
@@ -141,8 +166,9 @@ function ConversationView({
 		try {
 			const rows: Message[] = [];
 			let cursor = 0;
+			const targetBranch = branchId !== id ? branchId : undefined;
 			for (;;) {
-				const page = await historyPage(temporary, id, cursor);
+				const page = await historyPage(temporary, id, cursor, targetBranch);
 				if (version !== historyVersion.current) return;
 				if (page.length > 64) throw new Error("Invalid history page");
 				for (const row of page) {
@@ -160,7 +186,11 @@ function ConversationView({
 		} finally {
 			if (version === historyVersion.current) setLoading(false);
 		}
-	}, [temporary, id]);
+	}, [temporary, id, branchId]);
+
+	useEffect(() => {
+		void loadBranches();
+	}, [loadBranches]);
 
 	useEffect(() => {
 		void loadHistory();
@@ -271,7 +301,14 @@ function ConversationView({
 		}
 
 		try {
-			await sendChat(temporary, id, text, receive, selectedProjectId);
+			await sendChat(
+				temporary,
+				id,
+				text,
+				receive,
+				selectedProjectId,
+				branchId !== id ? branchId : undefined,
+			);
 		} catch (error) {
 			if (run.current !== current || current.terminal) return;
 			await finish("failed", error);
@@ -316,6 +353,45 @@ function ConversationView({
 		previous?.role === "user"
 			? previous.content
 			: "");
+	const handleCreateBranch = useCallback(
+		async (ancestorMessageId: string) => {
+			if (phase !== "idle") return;
+			try {
+				const nextId = await createBranch(temporary, id, ancestorMessageId);
+				await loadBranches();
+				setBranchId(nextId);
+				setNotice("Switched to new branch without modifying ancestor turns.");
+			} catch {
+				setNotice("Couldn't create a branch from that message.");
+			}
+		},
+		[phase, temporary, id, loadBranches],
+	);
+
+	const handleDeleteBranch = useCallback(async () => {
+		if (phase !== "idle" || branchId === id) return;
+		try {
+			await deleteBranch(temporary, id, branchId);
+			setBranchId(id);
+			await loadBranches();
+			setNotice("Deleted branch.");
+		} catch {
+			setNotice("Couldn't delete the selected branch.");
+		}
+	}, [phase, branchId, id, temporary, loadBranches]);
+
+	const handleExport = useCallback(
+		async (format: "markdown" | "json") => {
+			try {
+				const payload = await exportBranch(temporary, id, branchId, format);
+				setExportPreview(payload);
+			} catch {
+				setNotice("Couldn't export conversation.");
+			}
+		},
+		[temporary, id, branchId],
+	);
+
 	const busy = phase !== "idle";
 	const status =
 		phase === "starting"
@@ -328,6 +404,67 @@ function ConversationView({
 	return (
 		<section className="conversation" aria-label="Selected conversation">
 			<h3>{conversation.title || "New conversation"}</h3>
+			<div className="conversation-tools">
+				{branches.length > 0 && (
+					<>
+						<label htmlFor="branch-select">Branch</label>
+						<select
+							id="branch-select"
+							value={branchId}
+							disabled={busy}
+							onChange={(event) => {
+								setBranchId(event.target.value);
+								setExportPreview(null);
+							}}
+						>
+							{branches.map((branch, index) => (
+								<option key={branch.id} value={branch.id}>
+									{branch.isRoot
+										? "Main branch"
+										: `Branch ${index} (from #${branch.ancestorOrdinal ?? "?"})`}
+								</option>
+							))}
+						</select>
+						{branchId !== id && (
+							<button
+								type="button"
+								disabled={busy}
+								onClick={handleDeleteBranch}
+							>
+								Delete branch
+							</button>
+						)}
+					</>
+				)}
+				<button
+					type="button"
+					disabled={busy || loading || historyError}
+					onClick={() => void handleExport("markdown")}
+				>
+					Export Markdown
+				</button>
+				<button
+					type="button"
+					disabled={busy || loading || historyError}
+					onClick={() => void handleExport("json")}
+				>
+					Export JSON
+				</button>
+			</div>
+			{exportPreview && (
+				<section aria-label="Plaintext export preview">
+					<p role="alert">{exportPreview.warning}</p>
+					<textarea
+						aria-label="Plaintext export content"
+						readOnly
+						rows={6}
+						value={exportPreview.content}
+					/>
+					<button type="button" onClick={() => setExportPreview(null)}>
+						Close export
+					</button>
+				</section>
+			)}
 			<section
 				className="transcript"
 				ref={transcript}
@@ -360,6 +497,16 @@ function ConversationView({
 							</>
 						) : (
 							<p>{message.content}</p>
+						)}
+						{message.id && message.state !== "running" && !busy && (
+							<button
+								type="button"
+								onClick={() => {
+									if (message.id) void handleCreateBranch(message.id);
+								}}
+							>
+								Branch from message
+							</button>
 						)}
 					</article>
 				))}

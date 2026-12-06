@@ -83,12 +83,31 @@ pub enum RunState {
 
 pub struct Message {
     pub id: Uuid,
+    pub branch_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub ordinal: i64,
     pub role: Role,
     pub content: String,
     pub created_at: i64,
     pub run: Option<(Uuid, RunState)>,
+}
+
+// Content-bearing records deliberately omit Debug to avoid accidental diagnostic output.
+pub struct Branch {
+    pub id: Uuid,
+    pub conversation_id: Uuid,
+    pub ancestor_message_id: Option<Uuid>,
+    pub ancestor_ordinal: Option<i64>,
+    pub is_root: bool,
+    pub own_messages: usize,
+    pub created_at: i64,
+    pub preview: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExportFormat {
+    Markdown,
+    Json,
 }
 
 pub struct StartedRun {
