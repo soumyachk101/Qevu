@@ -1,5 +1,5 @@
 // [INPUT]: Tauri package resources, verified models and the SQLite conversation store.
-// [OUTPUT]: Creates the main window and registers chat, model and runtime commands.
+// [OUTPUT]: Creates the main window and registers scoped history search, chat, model and runtime commands.
 // [POS]: Native entry point for the Qevu renderer.
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -10,6 +10,7 @@
 
 mod chat;
 mod chat_run;
+mod conversation_search;
 mod conversations;
 mod models;
 mod runtime;
@@ -53,6 +54,7 @@ fn main() {
             conversations::chat_new,
             conversations::chat_list,
             conversations::chat_history,
+            conversation_search::chat_search,
             chat::chat_send,
             chat::chat_stop,
             models::model_list,

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: App and ModelManager render native controls and model status.
- * [OUTPUT]: Responsive desktop layout, theme colors and visible keyboard focus.
+ * [INPUT]: App, Chat and ModelManager render conversation and setup controls.
+ * [OUTPUT]: Independent history and transcript scrolling, responsive composer layout and keyboard focus.
  * [POS]: Shared renderer stylesheet loaded by main.tsx.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,6 +11,8 @@
 	--text: #24212b;
 	--secondary: #5b5664;
 	--accent: #66508b;
+	--divider: color-mix(in srgb, var(--secondary) 36%, var(--surface));
+	--selection: color-mix(in srgb, var(--accent) 12%, var(--surface));
 	color: var(--text);
 	background: var(--surface);
 }
@@ -26,18 +28,38 @@
 
 body {
 	margin: 0;
+	line-height: 1.5;
 }
 
 main {
 	box-sizing: border-box;
-	max-width: 42rem;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: auto minmax(min-content, 1fr);
+	gap: 0.65rem;
+	block-size: 100dvh;
+	max-width: 76rem;
 	margin-inline: auto;
-	padding: clamp(2rem, 10vh, 7rem) clamp(1.25rem, 5vw, 3rem);
+	padding: 1rem clamp(1rem, 3vw, 2.5rem);
+	overflow-wrap: anywhere;
+}
+
+.app-heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+}
+
+.app-heading .appearance-settings {
+	margin: 0;
 }
 
 h1 {
 	margin: 0;
-	font-size: clamp(2.5rem, 8vw, 4rem);
+	font-size: 2rem;
+	line-height: 1.15;
 	letter-spacing: -0.055em;
 }
 
@@ -49,6 +71,11 @@ output {
 	overflow-wrap: anywhere;
 }
 
+main > output {
+	margin: 0;
+	font-size: 0.875rem;
+}
+
 button {
 	font: inherit;
 	color: var(--accent);
@@ -56,16 +83,22 @@ button {
 	border: 1px solid currentColor;
 	border-radius: 0.4rem;
 	padding: 0.5rem 1rem;
+	max-inline-size: 100%;
+	overflow-wrap: anywhere;
 	cursor: pointer;
 }
 
-button:focus-visible {
+main > button {
+	justify-self: start;
+}
+
+:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 3px;
 }
 
 .models {
-	margin-top: 2.5rem;
+	margin-block: 0.75rem;
 }
 
 .models-heading,
@@ -89,7 +122,7 @@ button:focus-visible {
 .artifact {
 	margin-top: 1rem;
 	padding-block: 1.25rem 0.25rem;
-	border-top: 1px solid var(--secondary);
+	border-top: 1px solid var(--divider);
 }
 
 .artifact p {
@@ -121,4 +154,243 @@ button:disabled {
 	cursor: default;
 	color: var(--secondary);
 	border-style: dotted;
+}
+
+.chat {
+	display: flex;
+	flex-direction: column;
+	gap: 0.65rem;
+}
+
+.chat-heading,
+.chat-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+}
+
+.chat-heading {
+	justify-content: space-between;
+}
+
+.chat-heading h2,
+.chat-sidebar h3,
+.conversation h3 {
+	font-size: 1.125rem;
+	line-height: 1.35;
+	margin: 0;
+}
+
+.chat-heading label {
+	padding: 0.3rem 0.55rem;
+	border: 1px solid var(--divider);
+	border-radius: 0.4rem;
+	cursor: pointer;
+}
+
+.composer label {
+	font-weight: 600;
+}
+
+.chat-heading label:has(input:checked) {
+	border-color: var(--accent);
+	background: var(--selection);
+}
+
+.chat-heading + p {
+	margin: 0;
+	padding-inline-start: 0.65rem;
+	border-inline-start: 3px solid var(--accent);
+}
+
+.chat-heading input {
+	accent-color: var(--accent);
+}
+
+.chat-layout {
+	flex: 1;
+	display: grid;
+	grid-template-columns: clamp(12rem, 24%, 17rem) minmax(0, 1fr);
+	gap: clamp(0.875rem, 2vw, 1.5rem);
+	border-block: 1px solid var(--divider);
+	padding-block: 0.875rem;
+}
+
+.chat-sidebar,
+.conversation {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	min-inline-size: 0;
+}
+
+.chat-sidebar {
+	border-inline-end: 1px solid var(--divider);
+	padding-inline-end: 0.75rem;
+}
+
+.chat-sidebar > p,
+.conversation > p {
+	margin: 0;
+}
+
+.conversation > h3 {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+
+.chat-sidebar > ul {
+	flex: 1;
+	contain: size;
+	list-style: none;
+	margin: 0;
+	min-block-size: 3rem;
+	padding: 0.35rem;
+	overflow: auto;
+	scroll-padding: 0.35rem;
+}
+
+.chat-sidebar search ul {
+	list-style: none;
+	margin: 0;
+	padding: 0.35rem;
+	max-block-size: 9rem;
+	overflow: auto;
+}
+.chat-sidebar input[type="search"] {
+	box-sizing: border-box;
+	width: 100%;
+	font: inherit;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--secondary);
+	border-radius: 0.4rem;
+	padding: 0.45rem;
+}
+.chat-sidebar li button {
+	display: block;
+	text-align: start;
+	border-color: transparent;
+	border-inline-start-width: 3px;
+	padding: 0.45rem 0.65rem;
+	color: var(--text);
+	width: 100%;
+}
+
+.chat-sidebar [aria-current="true"] {
+	border-inline-start-color: var(--accent);
+	background: var(--selection);
+	font-weight: 650;
+}
+
+.transcript {
+	flex: 1;
+	contain: size;
+	min-block-size: 7rem;
+	overflow: auto;
+	padding: 0.4rem;
+	scroll-padding: 0.4rem;
+}
+
+.message {
+	max-inline-size: 72ch;
+}
+
+.message pre {
+	box-sizing: border-box;
+	max-inline-size: 100%;
+	overflow-x: auto;
+}
+
+.message > p {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	margin-block: 0.25rem 1.25rem;
+	line-height: 1.55;
+}
+
+.composer {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.5rem;
+	border-block-start: 1px solid var(--divider);
+	padding-block-start: 0.65rem;
+}
+
+.composer textarea {
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	max-block-size: max(6rem, 24vh);
+	font: inherit;
+	line-height: 1.5;
+	resize: vertical;
+	padding: 0.65rem;
+	border-radius: 0.4rem;
+	border: 1px solid var(--secondary);
+	color: var(--text);
+	background: var(--surface);
+}
+
+.budget,
+.message-state,
+.composer small {
+	color: var(--secondary);
+}
+
+.chat-actions button[type="submit"]:enabled {
+	background: var(--accent);
+	color: var(--surface);
+}
+
+.model-settings {
+	min-inline-size: 0;
+}
+
+.model-settings summary {
+	cursor: pointer;
+	width: fit-content;
+	max-inline-size: 100%;
+	box-sizing: border-box;
+	padding: 0.4rem;
+	font-weight: 600;
+}
+
+@media (max-width: 42rem) {
+	main {
+		block-size: auto;
+		min-block-size: 100dvh;
+	}
+
+	.chat-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.chat-sidebar {
+		border-inline-end: 0;
+		border-block-end: 1px solid var(--divider);
+		padding: 0 0 0.65rem;
+	}
+
+	.chat-sidebar ul {
+		flex: none;
+		contain: none;
+		min-block-size: 0;
+		max-height: 8rem;
+	}
+
+	.transcript {
+		flex: none;
+		block-size: clamp(8rem, 36vh, 24rem);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.transcript,
+	.chat-sidebar ul {
+		scroll-behavior: auto;
+	}
 }

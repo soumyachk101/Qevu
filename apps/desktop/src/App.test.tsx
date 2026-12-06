@@ -42,8 +42,9 @@ it("retries failed IPC and displays the returned host metadata", async () => {
 		expect(container.querySelector("h2")?.textContent).toBe("Chat");
 		const setup = container.querySelector("details");
 		expect(setup?.querySelector("summary")?.textContent).toBe("Local models");
-		await act(async () => setup?.querySelector("summary")?.click());
 		expect(setup?.open).toBe(true);
+		await act(async () => setup?.querySelector("summary")?.click());
+		expect(setup?.open).toBe(false);
 		expect(setup?.querySelector("h2")?.textContent).toBe("Local models");
 		expect(container.textContent).not.toContain("Try again");
 		expect(invoke).toHaveBeenCalledTimes(2);

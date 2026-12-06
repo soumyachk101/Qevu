@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [INPUT]: Explicit inventory, command and channel fixtures drive the rendered manager.
- * [OUTPUT]: Covers recovery, transfer progress, cancellation and refreshed installation states.
+ * [OUTPUT]: Covers first launch, recovery, progress and verified text status notifications.
  * [POS]: Native model IPC interaction coverage for ModelManager.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -63,6 +63,71 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
+it.each([
+	["Download", "model_download"],
+	["Import GGUF", "model_import"],
+])(
+	"finishes first launch via %s with no projector installed",
+	async (label, command) => {
+		const missingProjector: ModelRow = {
+			...projectorFixture,
+			status: { kind: "missing" },
+		};
+		const onTextStatus = vi.fn();
+		native.mockResolvedValueOnce([textFixture, missingProjector]);
+		await act(async () =>
+			root.render(<ModelManager onTextStatus={onTextStatus} />),
+		);
+		expect(native.mock.calls.map(([name]) => name)).toEqual(["model_list"]);
+		expect(onTextStatus).toHaveBeenLastCalledWith("missing");
+		expect(container.textContent).toContain(
+			"import the matching GGUF file offline",
+		);
+		expect(container.textContent).toContain("skip it for text chat");
+
+		let finishInventory!: (rows: ModelRow[]) => void;
+		native.mockResolvedValueOnce(undefined).mockReturnValueOnce(
+			new Promise<ModelRow[]>((resolve) => {
+				finishInventory = resolve;
+			}),
+		);
+		await click(label, "text");
+		expect(onTextStatus).not.toHaveBeenCalledWith("ready");
+		await act(async () =>
+			finishInventory([
+				{ ...textFixture, status: { kind: "ready" } },
+				missingProjector,
+			]),
+		);
+		expect(native.mock.calls.map(([name]) => name)).toEqual([
+			"model_list",
+			command,
+			"model_list",
+		]);
+		expect(onTextStatus).toHaveBeenLastCalledWith("ready");
+		expect(container.textContent).toContain("Open a chat");
+	},
+);
+
+it("offers a replacement after text verification fails", async () => {
+	const corrupt: ModelRow = { ...textFixture, status: { kind: "corrupt" } };
+	const onTextStatus = vi.fn();
+	native.mockResolvedValueOnce([corrupt, projectorFixture]);
+	await act(async () =>
+		root.render(<ModelManager onTextStatus={onTextStatus} />),
+	);
+	expect(onTextStatus).toHaveBeenLastCalledWith("corrupt");
+	expect(container.textContent).toContain("Replace the corrupt text model");
+	native
+		.mockRejectedValueOnce("DigestMismatch")
+		.mockResolvedValueOnce([corrupt, projectorFixture]);
+	await click("Import GGUF", "text");
+	expect(container.textContent).toContain("SHA-256 verification failed");
+	expect(button("Download", "text").disabled).toBe(false);
+	expect(button("Import GGUF", "text").disabled).toBe(false);
+	expect(onTextStatus).not.toHaveBeenCalledWith("ready");
+});
+
 it("cancels a download, reads its partial size and ignores its channel after resume", async () => {
 	native.mockResolvedValueOnce([textFixture, projectorFixture]);
 	await act(async () => root.render(<ModelManager />));
@@ -100,6 +165,9 @@ it("cancels a download, reads its partial size and ignores its channel after res
 	]);
 	await act(async () => rejectDownload("Cancelled"));
 	expect(container.textContent).toContain("Partial download · 100 B saved");
+	expect(container.textContent).toContain(
+		"Resume the download to use the bytes already saved",
+	);
 	expect(container.textContent).toContain("Cancelled.");
 	let finish!: () => void;
 	native.mockReturnValueOnce(
@@ -127,13 +195,18 @@ it("cancels a download, reads its partial size and ignores its channel after res
 });
 
 it("recovers from an inventory failure and reports an import mismatch before removal", async () => {
+	const onTextStatus = vi.fn();
 	native.mockRejectedValueOnce("Storage");
-	await act(async () => root.render(<ModelManager />));
+	await act(async () =>
+		root.render(<ModelManager onTextStatus={onTextStatus} />),
+	);
+	expect(onTextStatus).toHaveBeenLastCalledWith("unavailable");
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain(
 		"file permissions",
 	);
 	native.mockResolvedValueOnce([textFixture, projectorFixture]);
 	await click("Refresh status");
+	expect(onTextStatus).toHaveBeenLastCalledWith("missing");
 	expect(container.textContent).toContain("Corrupt file");
 	native
 		.mockRejectedValueOnce("DigestMismatch")

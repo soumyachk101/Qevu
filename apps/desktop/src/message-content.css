@@ -1,0 +1,77 @@
+/**
+ * [INPUT]: MessageContent emits prose, local syntax spans and copy controls.
+ * [OUTPUT]: Transcript typography and theme-aware code formatting.
+ * [POS]: Scoped to assistant content and loaded by MessageContent.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.message-content {
+	min-width: 0;
+	margin-block: 0.25rem 1.25rem;
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+
+.message-content p,
+.message-content ul,
+.message-content ol {
+	margin-block: 0.4em;
+}
+
+.message-content li > p {
+	margin-block: 0;
+}
+
+.message-content code {
+	font-family: ui-monospace, monospace;
+}
+
+.message-code {
+	margin-block: 0.65rem;
+	border: 1px solid var(--secondary);
+	border-radius: 0.45rem;
+}
+
+.message-code-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.6rem;
+	padding: 0.4rem 0.65rem;
+	border-block-end: 1px solid var(--secondary);
+	font-size: 0.875rem;
+}
+
+.message-code-tools button {
+	margin-inline-start: auto;
+	padding: 0.25rem 0.55rem;
+}
+
+.message-code pre {
+	margin: 0;
+	padding: 0.75rem;
+	white-space: pre;
+	overflow-x: auto;
+	tab-size: 4;
+}
+
+.message-plain {
+	white-space: pre-wrap;
+}
+
+.message-code .code-keyword {
+	color: var(--accent);
+	font-weight: 650;
+}
+
+.message-code .code-string {
+	color: light-dark(#286138, #9cdaad);
+}
+
+.message-code .code-literal {
+	color: light-dark(#844713, #edba8a);
+}
+
+.message-code .code-comment {
+	color: var(--secondary);
+	font-style: italic;
+}

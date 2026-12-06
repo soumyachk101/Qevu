@@ -1,5 +1,5 @@
 // [INPUT]: Tauri build configuration and the application command list.
-// [OUTPUT]: Emits desktop resources and metadata and inference command permissions.
+// [OUTPUT]: Emits desktop resources and permissions for metadata, chat, scoped search and inference.
 // [POS]: Connects the host command to the main window's capability.
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -9,6 +9,7 @@ fn main() {
         "chat_new",
         "chat_list",
         "chat_history",
+        "chat_search",
         "chat_send",
         "chat_stop",
         "model_list",
