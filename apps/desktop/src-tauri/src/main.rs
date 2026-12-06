@@ -19,6 +19,7 @@ mod projects;
 mod runtime;
 #[cfg(test)]
 mod security_audit;
+mod tools;
 
 use qevu_core::AppInfo;
 use qevu_storage::Store;
@@ -56,6 +57,7 @@ fn main() {
         .manage(chat_run::Coordinator::default())
         .manage(projects::Projects::default())
         .manage(runtime::ManagedRuntime::default())
+        .manage(tools::ToolsState::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             conversations::chat_new,
@@ -85,7 +87,13 @@ fn main() {
             projects::project_source_open,
             runtime::runtime_start,
             runtime::runtime_stop,
-            runtime::runtime_status
+            runtime::runtime_status,
+            tools::tools_list,
+            tools::tools_selected_files,
+            tools::tools_select_file,
+            tools::tools_revoke_file,
+            tools::tools_preview,
+            tools::tools_execute
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Qevu desktop")
