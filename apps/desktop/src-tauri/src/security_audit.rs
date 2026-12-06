@@ -141,6 +141,11 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
         "allow-tools-revoke-file",
         "allow-tools-preview",
         "allow-tools-execute",
+        "allow-voice-capabilities",
+        "allow-voice-start-recording",
+        "allow-voice-stop-recording",
+        "allow-voice-cancel-recording",
+        "allow-voice-speak-text",
     ];
     let perms: Vec<&str> = cap["permissions"]
         .as_array()

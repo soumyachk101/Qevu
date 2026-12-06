@@ -21,6 +21,16 @@ vi.mock("./lib/ipc/tools", () => ({
 	listSelectedToolFiles: async () => [],
 }));
 vi.mock("./lib/ipc/backup", () => ({ listBackups: async () => [] }));
+vi.mock("./lib/ipc/voice", () => ({
+	getVoiceCapabilities: async () => ({
+		sttAvailable: false,
+		ttsAvailable: false,
+		cloudFallbackBlocked: true,
+		alwaysListening: false,
+		recording: false,
+		reason: "Offline voice is disabled.",
+	}),
+}));
 
 it("retries failed IPC and displays the returned host metadata", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
