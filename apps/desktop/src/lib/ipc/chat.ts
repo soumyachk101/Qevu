@@ -84,6 +84,7 @@ export function sendChat(
 	onEvent: (event: ChatEvent) => void,
 	projectId?: string | null,
 	branchId?: string,
+	imageIds?: string[],
 ) {
 	const events = new Channel<ChatEvent>();
 	events.onmessage = onEvent;
@@ -95,6 +96,7 @@ export function sendChat(
 	};
 	if (projectId) payload.projectId = projectId;
 	if (branchId) payload.branchId = branchId;
+	if (imageIds?.length) payload.imageIds = imageIds;
 	return invoke<void>("chat_send", payload);
 }
 

@@ -2674,15 +2674,18 @@ dependencies = [
 name = "qevu-inference"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "getrandom 0.4.3",
  "hex",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "png",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
 ]
 

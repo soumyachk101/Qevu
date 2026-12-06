@@ -5,6 +5,14 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { ConversationSearch } from "./ConversationSearch";
+import { ImageAttachmentBar } from "./ImageAttachmentBar";
+import {
+	discardPreparedImage,
+	pickAndPrepareImage,
+	type StagedImageInfo,
+	type VisionCapabilities,
+	visionCapabilities,
+} from "./lib/ipc/media";
 import { PersonalMemory } from "./PersonalMemory";
 import {
 	lazy,
@@ -141,6 +149,9 @@ function ConversationView({
 	const [exportPreview, setExportPreview] = useState<ExportPayload | null>(
 		null,
 	);
+	const [vision, setVision] = useState<VisionCapabilities | null>(null);
+	const [attachments, setAttachments] = useState<StagedImageInfo[]>([]);
+	const [imageError, setImageError] = useState("");
 	const run = useRef<Run | null>(null);
 	const historyVersion = useRef(0);
 	const transcript = useRef<HTMLElement>(null);
@@ -191,6 +202,20 @@ function ConversationView({
 	useEffect(() => {
 		void loadBranches();
 	}, [loadBranches]);
+
+	useEffect(() => {
+		if (phase !== "idle") return;
+		let active = true;
+		visionCapabilities().then(
+			(caps) => {
+				if (active) setVision(caps);
+			},
+			() => {},
+		);
+		return () => {
+			active = false;
+		};
+	}, [phase]);
 
 	useEffect(() => {
 		void loadHistory();
@@ -300,6 +325,7 @@ function ConversationView({
 			current.sequence = event.sequence;
 		}
 
+		const imageIds = attachments.map((item) => item.attachmentId);
 		try {
 			await sendChat(
 				temporary,
@@ -308,7 +334,9 @@ function ConversationView({
 				receive,
 				selectedProjectId,
 				branchId !== id ? branchId : undefined,
+				imageIds,
 			);
+			setAttachments([]);
 		} catch (error) {
 			if (run.current !== current || current.terminal) return;
 			await finish("failed", error);
@@ -586,6 +614,35 @@ function ConversationView({
 				<small id="chat-shortcuts">
 					Enter to send · Shift+Enter for a new line · Escape to stop
 				</small>
+				<ImageAttachmentBar
+					capabilities={vision}
+					attachments={attachments}
+					disabled={busy || loading || historyError}
+					error={imageError}
+					onAttach={async () => {
+						setImageError("");
+						try {
+							const picked = await pickAndPrepareImage();
+							if (picked) {
+								setAttachments((prev) => [...prev.slice(-3), picked]);
+							}
+						} catch (err) {
+							setImageError(
+								err instanceof Error
+									? err.message
+									: typeof err === "string"
+										? err
+										: "Couldn’t attach PNG image.",
+							);
+						}
+					}}
+					onRemove={(attachmentId) => {
+						setAttachments((prev) =>
+							prev.filter((item) => item.attachmentId !== attachmentId),
+						);
+						void discardPreparedImage(attachmentId).catch(() => {});
+					}}
+				/>
 				<div className="chat-actions">
 					<button
 						type="submit"

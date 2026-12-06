@@ -163,7 +163,14 @@ pub(crate) fn build_command(
             "--no-ui",
             "--no-agent",
             "--no-ui-mcp-proxy",
-            "--no-mmproj",
+        ]);
+    if let Some(projector) = &resources.projector {
+        command.arg("--mmproj").arg(projector);
+    } else {
+        command.arg("--no-mmproj");
+    }
+    command
+        .args([
             "--parallel",
             "1",
             "--ctx-size",
@@ -294,6 +301,7 @@ pub(crate) mod tests {
         let resources = Resources {
             server: std::path::PathBuf::from("/tmp/qevu-rt/llama-server"),
             model: std::path::PathBuf::from("/tmp/qevu-rt/model.gguf"),
+            projector: None,
         };
         let canary_key = "CANARY_BEARER_KEY_9911";
         let cmd = build_command(&resources, Backend::Cpu, canary_key, "qevu-alias").unwrap();

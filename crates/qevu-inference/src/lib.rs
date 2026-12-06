@@ -5,12 +5,14 @@
 
 mod budget;
 mod compaction;
+pub mod media;
 mod process;
 mod stream;
 mod transport;
 
 pub use budget::TurnBudget;
 pub use compaction::{CompactionPair, CompactionSummary};
+pub use media::PreparedImage;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -51,6 +53,7 @@ pub enum Error {
     Protocol,
     Rejected,
     InvalidRequest,
+    InvalidMedia,
     Limit,
     Context,
     Busy,
@@ -71,7 +74,10 @@ impl std::error::Error for Error {}
 pub struct Resources {
     server: PathBuf,
     model: PathBuf,
+    projector: Option<PathBuf>,
 }
+
+const PROJECTOR_BYTES: u64 = 986_833_664;
 
 fn is_link_or_reparse(meta: &Metadata) -> bool {
     #[cfg(windows)]
@@ -134,7 +140,30 @@ impl Resources {
         {
             return Err(Error::Resource);
         }
-        Ok(Self { server, model })
+        Ok(Self {
+            server,
+            model,
+            projector: None,
+        })
+    }
+
+    pub fn with_projector(mut self, verified_projector: &Path) -> Result<Self, Error> {
+        reject_parent_or_link(verified_projector, false)?;
+        let projector = verified_projector
+            .canonicalize()
+            .map_err(|_| Error::Resource)?;
+        if !projector.is_file()
+            || projector.to_str().is_none()
+            || projector.metadata().map_err(|_| Error::Resource)?.len() != PROJECTOR_BYTES
+        {
+            return Err(Error::Resource);
+        }
+        self.projector = Some(projector);
+        Ok(self)
+    }
+
+    pub fn projector(&self) -> Option<&Path> {
+        self.projector.as_deref()
     }
 
     fn verify_server(&self, backend: Backend) -> Result<(), Error> {
@@ -385,15 +414,16 @@ impl Runtime {
             Ok(port) => port?,
             Err(_) => return Err(process.alive().err().unwrap_or(Error::Binding)),
         };
-        let session = Session {
+        let mut session = Session {
             process,
             port,
             key,
             alias,
+            vision_supported: false,
         };
         timeout(
             Duration::from_secs(10),
-            session.identity(&self.resources.model),
+            session.identity(&self.resources.model, self.resources.projector.is_some()),
         )
         .await
         .map_err(|_| Error::Timeout)??;
@@ -454,9 +484,27 @@ impl Runtime {
             .map_err(|_| Error::Timeout)?
     }
 
+    pub fn supports_vision(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.vision_supported)
+    }
+
     pub fn generate(&mut self, request: ChatRequest) -> Result<Generation, Error> {
+        self.generate_multimodal(request, Vec::new())
+    }
+
+    /// Never silently strips images into text: rejects non-empty images whenever vision capability is absent.
+    pub fn generate_multimodal(
+        &mut self,
+        request: ChatRequest,
+        images: Vec<PreparedImage>,
+    ) -> Result<Generation, Error> {
         let profile = self.ready_profile()?;
         request.validate()?;
+        if !images.is_empty() && !self.supports_vision() {
+            return Err(Error::Unsupported);
+        }
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = GenerationId(
             NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -470,7 +518,7 @@ impl Runtime {
             let disconnected = tx.clone();
             let result = tokio::select! {
                 _ = disconnected.closed() => return,
-                result = timeout(Duration::from_secs(180), session.generate(request, tx)) => result.unwrap_or(Err(Error::Timeout)),
+                result = timeout(Duration::from_secs(180), session.generate_with_images(request, images, tx)) => result.unwrap_or(Err(Error::Timeout)),
             };
             let result = match result {
                 Ok(completion) => Terminal::Completed(completion),
@@ -558,6 +606,7 @@ mod tests {
             resources: Resources {
                 server: PathBuf::new(),
                 model: PathBuf::new(),
+                projector: None,
             },
             session: None,
             active: Some(Active {

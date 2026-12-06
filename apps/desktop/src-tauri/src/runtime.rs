@@ -21,18 +21,32 @@ static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct Session {
     pub runtime: Runtime,
     _lease: qevu_models::ReadLease,
+    _projector: Option<qevu_models::ReadLease>,
     id: u64,
     last_activity: Instant,
     generation_active: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VisionCapabilities {
+    projector_installed: bool,
+    runtime_vision_ready: bool,
+    reason: Option<String>,
+}
+
 pub(crate) type ManagedRuntime = Mutex<Option<Session>>;
 
 impl Session {
-    fn new(runtime: Runtime, lease: qevu_models::ReadLease) -> Self {
+    fn new(
+        runtime: Runtime,
+        lease: qevu_models::ReadLease,
+        projector: Option<qevu_models::ReadLease>,
+    ) -> Self {
         Self {
             runtime,
             _lease: lease,
+            _projector: projector,
             id: NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed),
             last_activity: Instant::now(),
             generation_active: false,
@@ -169,7 +183,11 @@ fn verify(path: &Path, expected: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn resources(app: AppHandle, model: &Path) -> Result<Resources, &'static str> {
+fn resources(
+    app: AppHandle,
+    model: &Path,
+    projector: Option<&Path>,
+) -> Result<Resources, &'static str> {
     let dir = app
         .path()
         .resource_dir()
@@ -199,7 +217,13 @@ fn resources(app: AppHandle, model: &Path) -> Result<Resources, &'static str> {
             return Err("unexpected runtime resource");
         }
     }
-    Resources::new(&dir, model).map_err(|_| "runtime resources unavailable")
+    let res = Resources::new(&dir, model).map_err(|_| "runtime resources unavailable")?;
+    match projector {
+        Some(path) => res
+            .with_projector(path)
+            .map_err(|_| "projector resources unavailable"),
+        None => Ok(res),
+    }
 }
 
 #[tauri::command]
@@ -226,15 +250,18 @@ pub(crate) async fn load(
     manager: std::sync::Arc<qevu_models::ModelManager>,
     engine: Option<Engine>,
 ) -> Result<Session, String> {
-    let (files, lease) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
-        crate::memory_pressure::before_model_load()?;
-        let lease = manager
-            .lease(qevu_models::ArtifactId::Text)
-            .map_err(|e| e.to_string())?;
-        Ok((resources(app, lease.path())?, lease))
-    })
-    .await
-    .map_err(|_| "resource worker failed")??;
+    let (files, lease, projector) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            crate::memory_pressure::before_model_load()?;
+            let lease = manager
+                .lease(qevu_models::ArtifactId::Text)
+                .map_err(|e| e.to_string())?;
+            let projector = manager.lease(qevu_models::ArtifactId::Projector).ok();
+            let proj_path = projector.as_ref().map(|p| p.path());
+            Ok((resources(app, lease.path(), proj_path)?, lease, projector))
+        })
+        .await
+        .map_err(|_| "resource worker failed")??;
     let mut runtime = Runtime::new(files);
     let automatic = engine.is_none();
     let backend = match engine {
@@ -251,7 +278,7 @@ pub(crate) async fn load(
             .await
             .map_err(|e| e.to_string())?;
     }
-    Ok(Session::new(runtime, lease))
+    Ok(Session::new(runtime, lease, projector))
 }
 
 #[tauri::command]
@@ -275,6 +302,38 @@ pub(crate) async fn runtime_status(
         Some(Status::Ready(_)) => RuntimeState::Ready,
         Some(Status::Generating(_, _)) => RuntimeState::Generating,
         Some(Status::Failed(_)) => RuntimeState::Failed,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn vision_capabilities(
+    models: State<'_, crate::models::Models>,
+    state: State<'_, ManagedRuntime>,
+) -> Result<VisionCapabilities, String> {
+    let manager = models.manager.clone();
+    let projector_installed = tauri::async_runtime::spawn_blocking(move || {
+        manager
+            .status(qevu_models::ArtifactId::Projector)
+            .is_ok_and(|status| status == qevu_models::Status::Ready)
+    })
+    .await
+    .map_err(|_| "model inspection failed".to_owned())?;
+    let runtime_vision_ready = state
+        .try_lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|s| s.runtime.supports_vision()))
+        .unwrap_or(false);
+    let reason = if !projector_installed {
+        Some("Optional Vision projector (gemma-4-E2B-it-mmproj.gguf) is not installed. Image mode cannot silently fall back to text.".into())
+    } else if !runtime_vision_ready {
+        Some("Start a vision-qualified runtime session to attach PNG images.".into())
+    } else {
+        None
+    };
+    Ok(VisionCapabilities {
+        projector_installed,
+        runtime_vision_ready,
+        reason,
     })
 }
 

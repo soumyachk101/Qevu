@@ -1,0 +1,85 @@
+/**
+ * [INPUT]: Native vision capabilities and staged PNG RGBA preview arrays.
+ * [OUTPUT]: Explicit unsupported/disabled messaging and CSP-safe canvas thumbnail previews.
+ * [POS]: Never simulates multimodal support or renders unverified data URLs under strict CSP.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { useEffect, useRef } from "react";
+import type { StagedImageInfo, VisionCapabilities } from "./lib/ipc/media";
+
+function CanvasPreview({ image }: { image: StagedImageInfo }) {
+	const canvas = useRef<HTMLCanvasElement>(null);
+
+	useEffect(() => {
+		const ctx = canvas.current?.getContext("2d");
+		if (!ctx || typeof ImageData === "undefined") return;
+		const pixels = new Uint8ClampedArray(image.previewRgba);
+		if (pixels.length !== image.previewWidth * image.previewHeight * 4) return;
+		ctx.putImageData(
+			new ImageData(pixels, image.previewWidth, image.previewHeight),
+			0,
+			0,
+		);
+	}, [image]);
+
+	return (
+		<canvas
+			ref={canvas}
+			width={image.previewWidth}
+			height={image.previewHeight}
+			aria-label={`Image preview (${image.width}×${image.height})`}
+		/>
+	);
+}
+
+export function ImageAttachmentBar({
+	capabilities,
+	attachments,
+	disabled,
+	error,
+	onAttach,
+	onRemove,
+}: {
+	capabilities: VisionCapabilities | null;
+	attachments: StagedImageInfo[];
+	disabled: boolean;
+	error: string;
+	onAttach: () => void;
+	onRemove: (attachmentId: string) => void;
+}) {
+	const supported = Boolean(capabilities?.runtimeVisionReady);
+	return (
+		<div className="image-attachments">
+			<button
+				type="button"
+				disabled={disabled || !supported}
+				onClick={onAttach}
+			>
+				Attach PNG image
+			</button>
+			{capabilities && !supported && capabilities.reason && (
+				<span role="note">{capabilities.reason}</span>
+			)}
+			{error && <p role="alert">{error}</p>}
+			{attachments.length > 0 && (
+				<ul>
+					{attachments.map((image) => (
+						<li key={image.attachmentId}>
+							<CanvasPreview image={image} />
+							<span>
+								{image.width}×{image.height} PNG (metadata stripped)
+							</span>
+							<button
+								type="button"
+								disabled={disabled}
+								onClick={() => onRemove(image.attachmentId)}
+							>
+								Remove image
+							</button>
+						</li>
+					))}
+				</ul>
+			)}
+		</div>
+	);
+}
