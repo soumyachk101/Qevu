@@ -316,3 +316,48 @@ it("opens a search match outside the recent list and retains it after a send", a
 		"Older conversation",
 	);
 });
+
+it("collapses and reopens the sidebar, exposes accessible landmarks, and handles Cmd/Ctrl+N and Shift+Enter", async () => {
+	await act(async () => root.render(<Chat />));
+	const sidebar = container.querySelector("#chat-sidebar-panel");
+	expect(sidebar?.getAttribute("aria-label")).toBe("Conversation history");
+	expect(
+		container.querySelector(".transcript")?.getAttribute("aria-label"),
+	).toBe("Messages");
+	expect(composer().getAttribute("aria-describedby")).toBe("chat-shortcuts");
+	const activeItem = container.querySelector('[aria-current="true"]');
+	expect(activeItem?.textContent).toBe("Fixture chat");
+
+	const toggle = control("Hide sidebar");
+	expect(toggle.getAttribute("aria-expanded")).toBe("true");
+	await act(async () => toggle.click());
+	expect(container.querySelector("#chat-sidebar-panel")).toBeNull();
+	expect(control("Show sidebar").getAttribute("aria-expanded")).toBe("false");
+
+	await act(async () => {
+		window.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "n", ctrlKey: true }),
+		);
+	});
+	expect(native).toHaveBeenCalledWith("chat_new", { temporary: false });
+
+	await type("Line one");
+	await act(async () => {
+		composer().dispatchEvent(
+			new KeyboardEvent("keydown", {
+				key: "Enter",
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	expect(sends).toHaveLength(0);
+
+	await act(async () => {
+		window.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "k", ctrlKey: true }),
+		);
+	});
+	expect(container.querySelector("#chat-sidebar-panel")).not.toBeNull();
+});
