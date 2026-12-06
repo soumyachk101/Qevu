@@ -370,3 +370,80 @@ it("keeps the draft available when native memory pressure blocks model loading",
 	expect(composer().value).toBe("Keep this draft");
 	expect(container.textContent).toContain("Free some memory and try again.");
 });
+
+it("sends selected projectId and opens verified citation links", async () => {
+	const opened: string[] = [];
+	await act(async () =>
+		root.render(
+			<Chat
+				selectedProjectId="proj-1"
+				selectedProjectName="CoreDocs"
+				onOpenCitation={(cite) => opened.push(cite.citationId)}
+			/>,
+		),
+	);
+	expect(container.textContent).toContain("Grounded in project: CoreDocs");
+	await type("Where is WAL configured?");
+	await key("Enter");
+	expect(native).toHaveBeenCalledWith("chat_send", {
+		temporary: false,
+		conversationId: "saved",
+		text: "Where is WAL configured?",
+		events: sends[0].events,
+		projectId: "proj-1",
+	});
+	const { events, finish } = sends[0];
+	const citation = {
+		citationId: "S1",
+		projectId: "proj-1",
+		documentId: "doc-1",
+		chunkId: "chunk-1",
+		displayName: "storage.md",
+		page: 2,
+		lineStart: 10,
+		lineEnd: 24,
+		snippet: "WAL mode enabled",
+	};
+	history = [
+		{
+			ordinal: 1,
+			role: "user",
+			content: "Where is WAL configured?",
+			state: null,
+		},
+		{
+			ordinal: 2,
+			role: "assistant",
+			content: "WAL mode is enabled [S1].",
+			state: "completed",
+			citations: [citation],
+		},
+	];
+	await act(async () => {
+		events.onmessage({ kind: "started", runId: "rag-run", sequence: 1 });
+		events.onmessage({
+			kind: "delta",
+			runId: "rag-run",
+			sequence: 2,
+			text: "WAL mode is enabled [S1].",
+		});
+		events.onmessage({
+			kind: "citations",
+			runId: "rag-run",
+			sequence: 3,
+			citations: [citation],
+			invalidCitationIds: [],
+			abstained: false,
+		});
+		events.onmessage({
+			kind: "terminal",
+			runId: "rag-run",
+			sequence: 4,
+			outcome: "completed",
+		});
+		finish();
+	});
+	const link = control("[S1] storage.md (p. 2, lines 10–24)");
+	await act(async () => link.click());
+	expect(opened).toEqual(["S1"]);
+});

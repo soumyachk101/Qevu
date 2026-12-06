@@ -13,11 +13,24 @@ export interface Conversation {
 
 type Outcome = "completed" | "cancelled" | "failed";
 
+export interface VerifiedCitation {
+	citationId: string;
+	projectId: string;
+	documentId: string;
+	chunkId: string;
+	displayName: string;
+	page?: number | null;
+	lineStart: number;
+	lineEnd: number;
+	snippet: string;
+}
+
 export interface Message {
 	ordinal: number;
 	role: "user" | "assistant";
 	content: string;
 	state: Outcome | "running" | "interrupted" | null;
+	citations?: VerifiedCitation[];
 }
 
 export interface Budget {
@@ -32,6 +45,12 @@ export type ChatEvent = { runId: string; sequence: number } & (
 	| { kind: "started" }
 	| ({ kind: "budget" } & Budget)
 	| { kind: "delta"; text: string }
+	| {
+			kind: "citations";
+			citations: VerifiedCitation[];
+			invalidCitationIds: string[];
+			abstained: boolean;
+	  }
 	| { kind: "terminal"; outcome: Outcome; error?: string }
 );
 
@@ -60,10 +79,18 @@ export function sendChat(
 	conversationId: string,
 	text: string,
 	onEvent: (event: ChatEvent) => void,
+	projectId?: string | null,
 ) {
 	const events = new Channel<ChatEvent>();
 	events.onmessage = onEvent;
-	return invoke<void>("chat_send", { temporary, conversationId, text, events });
+	const payload: Record<string, unknown> = {
+		temporary,
+		conversationId,
+		text,
+		events,
+	};
+	if (projectId) payload.projectId = projectId;
+	return invoke<void>("chat_send", payload);
 }
 
 export function stopChat(runId: string) {

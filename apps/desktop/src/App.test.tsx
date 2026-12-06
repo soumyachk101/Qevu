@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 vi.mock("./lib/ipc/chat", () => ({ listChats: async () => [] }));
 vi.mock("./lib/ipc/models", () => ({ listModels: async () => [] }));
+vi.mock("./lib/ipc/projects", () => ({ listProjects: async () => [] }));
 
 it("retries failed IPC and displays the returned host metadata", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

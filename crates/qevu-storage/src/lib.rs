@@ -26,6 +26,7 @@ use std::time::Duration;
 const BASE: &str = include_str!("../migrations/001-conversations.sql");
 const SEARCH: &str = include_str!("../migrations/002-search.sql");
 const MEMORY: &str = include_str!("../migrations/003-memory.sql");
+const RETRIEVAL: &str = include_str!("../migrations/004-projects-retrieval.sql");
 
 fn is_link_or_reparse(meta: &Metadata) -> bool {
     #[cfg(windows)]
@@ -144,7 +145,7 @@ impl Store {
         // Acquire it before inspecting the version or reconciling abandoned runs.
         let tx = db.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if !(0..=3).contains(&version) {
+        if !(0..=4).contains(&version) {
             return Err(Error::UnsupportedSchema);
         }
         if version == 0 {
@@ -180,6 +181,9 @@ impl Store {
         if !temporary && version < 3 {
             tx.execute_batch(MEMORY)?;
         }
+        if !temporary && version < 4 {
+            tx.execute_batch(RETRIEVAL)?;
+        }
         tx.commit()?;
         let (pragma, expected) = if temporary {
             ("PRAGMA journal_mode=MEMORY", "memory")
@@ -197,6 +201,18 @@ impl Store {
         )?;
         db.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         Ok(Self { db, temporary })
+    }
+
+    pub fn is_temporary(&self) -> bool {
+        self.temporary
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.db
+    }
+
+    pub fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.db
     }
 }
 

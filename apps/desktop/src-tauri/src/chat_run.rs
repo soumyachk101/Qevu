@@ -6,7 +6,10 @@
 use qevu_inference::{
     Error as NativeError, EventKind, Generation, GenerationId, Runtime, Terminal,
 };
-use qevu_storage::{Failure, Outcome, StartedRun, Store, TokenCounts, Uuid, MAX_DELTA_BYTES};
+use qevu_retrieval::{verify_citations, ProjectIndex, RetrievedChunk, VerifiedCitation};
+use qevu_storage::{
+    Failure, Outcome, StartedRun, Store, TokenCounts, Uuid, MAX_DELTA_BYTES, MAX_MESSAGE_BYTES,
+};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tokio::time::{timeout_at, Duration, Instant};
@@ -66,6 +69,11 @@ enum Body {
     Delta {
         text: String,
     },
+    Citations {
+        citations: Vec<VerifiedCitation>,
+        invalid_citation_ids: Vec<String>,
+        abstained: bool,
+    },
     Terminal {
         outcome: EndState,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,6 +95,13 @@ enum EndState {
 
 pub(crate) type SharedStore = Arc<Mutex<Store>>;
 
+pub(crate) struct RetrievalAttachment {
+    pub project_id: Uuid,
+    pub index: Arc<ProjectIndex>,
+    pub retrieved: Vec<RetrievedChunk>,
+    pub abstained: bool,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Coordinator {
     active: Arc<Mutex<Option<(Uuid, GenerationId)>>>,
@@ -100,6 +115,7 @@ impl Coordinator {
         mut generation: Generation,
         store: SharedStore,
         budget: Budget,
+        retrieval: Option<RetrievalAttachment>,
         begin: impl FnOnce(&mut Store) -> qevu_storage::Result<StartedRun>,
         sink: impl FnMut(ChatEvent) -> Result<(), ()> + Send + 'static,
     ) -> Result<tauri::async_runtime::JoinHandle<Result<(), RunError>>, RunError> {
@@ -107,10 +123,11 @@ impl Coordinator {
         if active.is_some() {
             return Err(RunError::Busy);
         }
-        let id = {
+        let started = {
             let mut db = store.lock().map_err(|_| RunError::Storage)?;
-            begin(&mut db)?.id
+            begin(&mut db)?
         };
+        let id = started.id;
         let native = generation.id();
         *active = Some((id, native));
         drop(active);
@@ -118,6 +135,8 @@ impl Coordinator {
         let coordinator = self.clone();
         let task = tauri::async_runtime::spawn(async move {
             let mut run = Run::new(id, store, sink);
+            run.assistant_message_id = Some(started.assistant_message_id);
+            run.retrieval = retrieval;
             let result = run.consume(&mut generation, budget).await;
             // Closing the receiver also stops native production on delivery or storage failure.
             drop(generation);
@@ -148,11 +167,14 @@ impl Coordinator {
 
 struct Run<S> {
     id: Uuid,
+    assistant_message_id: Option<Uuid>,
     store: SharedStore,
     sink: S,
     sequence: u32,
     offset: usize,
     pending: String,
+    accumulated: String,
+    retrieval: Option<RetrievalAttachment>,
     deadline: Option<Instant>,
     ended: bool,
 }
@@ -161,11 +183,14 @@ impl<S: FnMut(ChatEvent) -> Result<(), ()>> Run<S> {
     fn new(id: Uuid, store: SharedStore, sink: S) -> Self {
         Self {
             id,
+            assistant_message_id: None,
             store,
             sink,
             sequence: 0,
             offset: 0,
             pending: String::new(),
+            accumulated: String::new(),
+            retrieval: None,
             deadline: None,
             ended: false,
         }
@@ -247,6 +272,9 @@ impl<S: FnMut(ChatEvent) -> Result<(), ()>> Run<S> {
             return Ok(());
         }
         let text = std::mem::take(&mut self.pending);
+        if self.accumulated.len().saturating_add(text.len()) <= MAX_MESSAGE_BYTES {
+            self.accumulated.push_str(&text);
+        }
         self.offset = self
             .store
             .lock()
@@ -287,18 +315,45 @@ impl<S: FnMut(ChatEvent) -> Result<(), ()>> Run<S> {
                 (Outcome::Failed(failure), EndState::Failed, Some(code), None)
             }
         };
+        let mut verified_citations = None;
         let commit = self
             .store
             .lock()
             .map_err(|_| RunError::Storage)
             .and_then(|mut db| {
                 db.finish_run(self.id, self.offset, "", outcome, usage)
-                    .map_err(RunError::from)
+                    .map_err(RunError::from)?;
+                if let Some(attachment) = &self.retrieval {
+                    let check = verify_citations(&self.accumulated, &attachment.retrieved);
+                    if let Some(message_id) = self.assistant_message_id {
+                        attachment
+                            .index
+                            .save_citations(
+                                &mut db,
+                                message_id,
+                                attachment.project_id,
+                                &attachment.retrieved,
+                                &check.verified,
+                            )
+                            .map_err(|_| RunError::Storage)?;
+                    }
+                    verified_citations =
+                        Some((check.verified, check.invalid_ids, attachment.abstained));
+                }
+                Ok(())
             });
         if let Err(reason) = commit {
             state = EndState::Failed;
             error = Some(reason);
             usage = None;
+            verified_citations = None;
+        }
+        if let Some((citations, invalid_citation_ids, abstained)) = verified_citations {
+            let _ = self.emit(Body::Citations {
+                citations,
+                invalid_citation_ids,
+                abstained,
+            });
         }
         // The durable outcome precedes notification. A lost terminal cannot rewrite it.
         self.emit(Body::Terminal {
@@ -378,5 +433,59 @@ mod tests {
         let rows = store.lock().unwrap().history(conversation, 0, 8).unwrap();
         assert_eq!(rows[1].content.len(), BATCH_BYTES);
         assert_eq!(rows[1].run, Some((id, RunState::Failed)));
+    }
+
+    #[test]
+    fn retrieval_attachment_verifies_citations_and_persists_valid_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut db = Store::open(&root.join("chat.sqlite3")).unwrap();
+        let index = Arc::new(ProjectIndex::new());
+        let project = index.create_project(&mut db, "Spec").unwrap();
+        let docs = root.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(docs.join("spec.md"), "Line one\nPort is 8080\n").unwrap();
+        index
+            .import_paths(&mut db, project.id, &[docs], &[])
+            .unwrap();
+        let search = index
+            .search(&db, project.id, "port 8080", Default::default())
+            .unwrap();
+        let conv = db.create_conversation("Grounded").unwrap();
+        let started = db.start_run(conv, "What port?", "fixture").unwrap();
+        let shared = Arc::new(Mutex::new(db));
+        let mut events = Vec::<Value>::new();
+        let mut run = Run::new(started.id, shared.clone(), |event| {
+            events.push(serde_json::to_value(event).unwrap());
+            Ok(())
+        });
+        run.assistant_message_id = Some(started.assistant_message_id);
+        run.retrieval = Some(RetrievalAttachment {
+            project_id: project.id,
+            index: index.clone(),
+            retrieved: search.chunks,
+            abstained: false,
+        });
+        run.emit(Body::Started).unwrap();
+        run.append("Port is 8080 [S1], not [S99].").unwrap();
+        run.finish(Ok(Terminal::Completed(qevu_inference::Completion {
+            reason: qevu_inference::FinishReason::Stop,
+            prompt_tokens: 10,
+            completion_tokens: 8,
+        })))
+        .unwrap();
+        drop(run);
+        let cite_event = events
+            .iter()
+            .find(|e| e["kind"] == "citations")
+            .expect("citations event");
+        assert_eq!(cite_event["citations"].as_array().unwrap().len(), 1);
+        assert_eq!(cite_event["citations"][0]["citationId"], "S1");
+        assert_eq!(cite_event["invalidCitationIds"], json!(["S99"]));
+        let saved = index
+            .message_citations(&shared.lock().unwrap(), started.assistant_message_id)
+            .unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].display_name, "spec.md");
     }
 }

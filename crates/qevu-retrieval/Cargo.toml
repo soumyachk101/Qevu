@@ -1,0 +1,24 @@
+[package]
+name = "qevu-retrieval"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+flate2 = "=1.1.11"
+glob = "=0.3.4"
+hex = "=0.4.3"
+qevu-storage = { path = "../qevu-storage" }
+quick-xml = "=0.42.0"
+regex = "=1.13.2"
+rusqlite = { version = "=0.38.0", features = ["bundled", "uuid"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+sha2 = "=0.11.3"
+thiserror = "=2.0.21"
+uuid = { version = "=1.29.3", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[dev-dependencies]
+tempfile = "=3.23.0"

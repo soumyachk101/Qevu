@@ -5,11 +5,13 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
-
 import { AppearanceSettings } from "./AppearanceSettings";
 import { Chat } from "./Chat";
+import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
+import type { VerifiedCitation } from "./lib/ipc/chat";
+import type { Project } from "./lib/ipc/projects";
 import { ModelManager, type TextModelStatus } from "./ModelManager";
+import { type CitationTarget, Projects } from "./Projects";
 
 type State =
 	| { kind: "loading" }
@@ -25,6 +27,22 @@ export function App() {
 		if (status !== "ready" && status !== "busy") setup.current.open = true;
 	}, []);
 	const [state, setState] = useState<State>({ kind: "loading" });
+	const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+	const [citationTarget, setCitationTarget] = useState<CitationTarget | null>(
+		null,
+	);
+	const projectsPanel = useRef<HTMLDetailsElement>(null);
+
+	const openCitation = useCallback((citation: VerifiedCitation) => {
+		if (projectsPanel.current) projectsPanel.current.open = true;
+		setCitationTarget({
+			projectId: citation.projectId,
+			documentId: citation.documentId,
+			page: citation.page,
+			lineStart: citation.lineStart,
+			lineEnd: citation.lineEnd,
+		});
+	}, []);
 
 	useEffect(() => {
 		if (state.kind !== "loading") return;
@@ -52,7 +70,11 @@ export function App() {
 				<h1>qevu</h1>
 				<AppearanceSettings />
 			</header>
-			<Chat />
+			<Chat
+				selectedProjectId={selectedProject?.id ?? null}
+				selectedProjectName={selectedProject?.name ?? null}
+				onOpenCitation={openCitation}
+			/>
 			<details
 				ref={setup}
 				className="model-settings"
@@ -62,6 +84,15 @@ export function App() {
 			>
 				<summary>Local models</summary>
 				<ModelManager onTextStatus={guideSetup} />
+			</details>
+			<details ref={projectsPanel} className="model-settings">
+				<summary>Projects &amp; sources</summary>
+				<Projects
+					selectedProjectId={selectedProject?.id ?? null}
+					onSelectProject={setSelectedProject}
+					citationTarget={citationTarget}
+					onClearCitationTarget={() => setCitationTarget(null)}
+				/>
 			</details>
 			<output>
 				{state.kind === "loading" && "Reading desktop version…"}
