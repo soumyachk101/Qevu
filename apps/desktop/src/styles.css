@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: App and ModelManager render native controls and model status.
+ * [OUTPUT]: Responsive desktop layout, theme colors and visible keyboard focus.
+ * [POS]: Shared renderer stylesheet loaded by main.tsx.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 :root {
 	color-scheme: light dark;
 	font-family: system-ui, sans-serif;
@@ -56,4 +62,63 @@ button {
 button:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 3px;
+}
+
+.models {
+	margin-top: 2.5rem;
+}
+
+.models-heading,
+.model-actions,
+.transfer {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.6rem;
+}
+
+.models-heading {
+	justify-content: space-between;
+}
+
+.models h2,
+.models h3 {
+	margin: 0;
+}
+
+.artifact {
+	margin-top: 1rem;
+	padding-block: 1.25rem 0.25rem;
+	border-top: 1px solid var(--secondary);
+}
+
+.artifact p {
+	margin-block: 0.6rem;
+	line-height: 1.5;
+}
+
+.filename {
+	font-family: ui-monospace, monospace;
+	overflow-wrap: anywhere;
+}
+
+.filename,
+.transfer {
+	color: var(--secondary);
+}
+
+.transfer {
+	margin-bottom: 0.75rem;
+	font-variant-numeric: tabular-nums;
+}
+
+progress {
+	max-width: 100%;
+	accent-color: var(--accent);
+}
+
+button:disabled {
+	cursor: default;
+	color: var(--secondary);
+	border-style: dotted;
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [INPUT]: React DOM renders App with an explicitly mocked IPC transport.
- * [OUTPUT]: Tests the retry control against a failed first request.
+ * [OUTPUT]: Tests metadata retry while the model manager stays visible.
  * [POS]: Renderer interaction test at the native command boundary.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { App } from "./App";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+vi.mock("./lib/ipc/models", () => ({ listModels: async () => [] }));
 
 it("retries failed IPC and displays the returned host metadata", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -34,7 +36,8 @@ it("retries failed IPC and displays the returned host metadata", async () => {
 		expect(container.querySelector("output")?.textContent).toBe(
 			"Qevu 0.2.0 · windows (x86_64)",
 		);
-		expect(container.querySelector("button")).toBeNull();
+		expect(container.querySelector("h2")?.textContent).toBe("Local models");
+		expect(container.textContent).not.toContain("Try again");
 		expect(invoke).toHaveBeenCalledTimes(2);
 	} finally {
 		await act(async () => root.unmount());

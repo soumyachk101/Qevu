@@ -1,11 +1,13 @@
 /**
  * [INPUT]: readAppInfo reads native package metadata from the IPC adapter.
  * [OUTPUT]: App renders the wordmark and the desktop version or a retry action.
- * [POS]: Root view of the bootstrap renderer.
+ * [POS]: Root desktop view. Mounts ModelManager independently of package metadata.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useEffect, useState } from "react";
 import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
+
+import { ModelManager } from "./ModelManager";
 
 type State =
 	| { kind: "loading" }
@@ -49,6 +51,7 @@ export function App() {
 					Try again
 				</button>
 			)}
+			<ModelManager />
 		</main>
 	);
 }
