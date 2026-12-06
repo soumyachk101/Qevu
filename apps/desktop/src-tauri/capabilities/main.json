@@ -33,6 +33,12 @@
     "allow-project-source-open",
     "allow-runtime-start",
     "allow-runtime-stop",
-    "allow-runtime-status"
+    "allow-runtime-status",
+    "allow-tools-list",
+    "allow-tools-selected-files",
+    "allow-tools-select-file",
+    "allow-tools-revoke-file",
+    "allow-tools-preview",
+    "allow-tools-execute"
   ]
 }

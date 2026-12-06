@@ -133,9 +133,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, ToolError> {
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 let start = i;
                 i += 1;
-                while i < bytes.len()
-                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
-                {
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                     i += 1;
                 }
                 let ident = input[start..i].to_ascii_lowercase();

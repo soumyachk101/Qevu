@@ -152,9 +152,10 @@ fn validate_path_structure(path: &Path) -> Result<(), ToolError> {
     if raw.is_empty() || raw.contains('\0') || !path.is_absolute() {
         return Err(ToolError::UnsafePath);
     }
-    if path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    if raw.split(['/', '\\']).any(|seg| seg == ".." || seg == ".")
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     {
         return Err(ToolError::UnsafePath);
     }
@@ -301,6 +302,7 @@ fn decode_utf8_slice(
             }
         }
     }
-    let text = std::str::from_utf8(&bytes[start..end]).map_err(|_| ToolError::InvalidFileContent)?;
+    let text =
+        std::str::from_utf8(&bytes[start..end]).map_err(|_| ToolError::InvalidFileContent)?;
     Ok(text.to_owned())
 }

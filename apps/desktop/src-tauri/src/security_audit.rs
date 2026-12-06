@@ -125,6 +125,12 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
         "allow-runtime-start",
         "allow-runtime-stop",
         "allow-runtime-status",
+        "allow-tools-list",
+        "allow-tools-selected-files",
+        "allow-tools-select-file",
+        "allow-tools-revoke-file",
+        "allow-tools-preview",
+        "allow-tools-execute",
     ];
     let perms: Vec<&str> = cap["permissions"]
         .as_array()

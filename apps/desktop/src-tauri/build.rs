@@ -34,6 +34,12 @@ fn main() {
         "runtime_start",
         "runtime_stop",
         "runtime_status",
+        "tools_list",
+        "tools_selected_files",
+        "tools_select_file",
+        "tools_revoke_file",
+        "tools_preview",
+        "tools_execute",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to prepare Qevu desktop resources");

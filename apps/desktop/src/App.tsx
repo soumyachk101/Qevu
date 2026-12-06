@@ -12,6 +12,7 @@ import type { VerifiedCitation } from "./lib/ipc/chat";
 import type { Project } from "./lib/ipc/projects";
 import { ModelManager, type TextModelStatus } from "./ModelManager";
 import { type CitationTarget, Projects } from "./Projects";
+import { ToolsPanel } from "./ToolsPanel";
 
 type State =
 	| { kind: "loading" }
@@ -93,6 +94,10 @@ export function App() {
 					citationTarget={citationTarget}
 					onClearCitationTarget={() => setCitationTarget(null)}
 				/>
+			</details>
+			<details className="tools-settings">
+				<summary>Local tools</summary>
+				<ToolsPanel />
 			</details>
 			<output>
 				{state.kind === "loading" && "Reading desktop version…"}

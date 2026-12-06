@@ -57,11 +57,7 @@ pub(crate) fn validate_object(args: &Value, schema: &Value) -> Result<(), ToolEr
     Ok(())
 }
 
-fn validate_value(
-    name: &str,
-    value: &Value,
-    schema: &Map<String, Value>,
-) -> Result<(), ToolError> {
+fn validate_value(name: &str, value: &Value, schema: &Map<String, Value>) -> Result<(), ToolError> {
     let expected = schema
         .get("type")
         .and_then(Value::as_str)

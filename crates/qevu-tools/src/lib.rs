@@ -333,7 +333,10 @@ impl Registry {
             .collect()
     }
 
-    pub fn validate_call(&self, proposal: &ProposedToolCall) -> Result<ValidatedToolCall, ToolError> {
+    pub fn validate_call(
+        &self,
+        proposal: &ProposedToolCall,
+    ) -> Result<ValidatedToolCall, ToolError> {
         if proposal.name.is_empty()
             || proposal.name.len() > MAX_TOOL_NAME_LEN
             || proposal.name.contains('\0')
@@ -372,9 +375,9 @@ impl Registry {
                 )
             }
             "read_selected_file" => {
-                let raw_path = proposal.arguments["path"].as_str().ok_or_else(|| {
-                    ToolError::InvalidArguments("path must be a string".into())
-                })?;
+                let raw_path = proposal.arguments["path"]
+                    .as_str()
+                    .ok_or_else(|| ToolError::InvalidArguments("path must be a string".into()))?;
                 let offset_bytes = proposal
                     .arguments
                     .get("offsetBytes")
@@ -390,7 +393,8 @@ impl Registry {
                 let leaf = path
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or("selected file");
+                    .unwrap_or("selected file")
+                    .to_owned();
                 (
                     ToolKind::ReadSelectedFile,
                     ValidatedArgs::ReadSelectedFile {
