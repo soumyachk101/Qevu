@@ -1,0 +1,86 @@
+{
+  "model_id": "google/gemma-4-E2B-it-qat-q4_0-gguf",
+  "upstream_repository": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf",
+  "immutable_revision": "675cff42a74c774d6cb76f76d8eacb49b48c9b93",
+  "model_card": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/blob/675cff42a74c774d6cb76f76d8eacb49b48c9b93/README.md",
+  "license_id": "Apache-2.0",
+  "license_url": "https://ai.google.dev/gemma/docs/gemma_4_license",
+  "files": [
+    {
+      "role": "text",
+      "name": "gemma-4-E2B_q4_0-it.gguf",
+      "bytes": 3349516256,
+      "sha256": "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
+      "url": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf"
+    },
+    {
+      "role": "projector",
+      "optional": true,
+      "name": "gemma-4-E2B-it-mmproj.gguf",
+      "bytes": 986833664,
+      "sha256": "021059cce659fe7f9170d5599761d7bbaf644b798dab9503aca30dc43e6beb14",
+      "url": "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B-it-mmproj.gguf"
+    }
+  ],
+  "runtime": {
+    "repository": "https://github.com/ggml-org/llama.cpp",
+    "tag": "b12359",
+    "revision": "b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+    "license_id": "MIT",
+    "license_url": "https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/LICENSE",
+    "archives": {
+      "darwin-arm64": {
+        "name": "llama-b12359-bin-macos-arm64.tar.gz",
+        "bytes": 16907811,
+        "sha256": "82b00abc740160e1b9980e6cc79c117345fa34af058c80e6c0a69aa8ddccde75",
+        "asset": "https://api.github.com/repos/ggml-org/llama.cpp/releases/assets/743213352",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-macos-arm64.tar.gz",
+        "server": "llama-server"
+      },
+      "win32-x64": {
+        "name": "llama-b12359-bin-win-cpu-x64.zip",
+        "bytes": 25097509,
+        "sha256": "837c1655e87df3b66989f4be33a792a1399c785bf259038dc75c900096683e69",
+        "asset": "https://api.github.com/repos/ggml-org/llama.cpp/releases/assets/743215959",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-cpu-x64.zip",
+        "server": "llama-server.exe"
+      }
+    }
+  },
+  "candidate_capabilities": {
+    "inputs": [
+      "text",
+      "image",
+      "audio"
+    ],
+    "output": "text",
+    "max_context_tokens": 131072,
+    "backends": {
+      "darwin-arm64": [
+        "CPU",
+        "Metal"
+      ],
+      "win32-x64": [
+        "CPU"
+      ]
+    },
+    "template_source": "tokenizer.chat_template in the pinned text GGUF"
+  },
+  "tested_capabilities": {
+    "supported_modalities": [
+      "text"
+    ],
+    "supported_backends": {
+      "darwin-arm64": [
+        "CPU",
+        "Metal"
+      ],
+      "win32-x64": [
+        "CPU"
+      ]
+    },
+    "verified_runtime_revision": "b1b770d90d94cad9e9ea5b993bdbc383a522fb28",
+    "max_context_tokens": 4096,
+    "template_version": "603a42db292c25278e9b23d94c7abbe77453f13e26a053c43c5c2f900b4136f7"
+  }
+}
