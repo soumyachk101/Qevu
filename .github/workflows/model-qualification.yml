@@ -10,6 +10,8 @@ on:
     paths: &qualification_paths
       - 'runtime/gemma-e2b.json'
       - 'scripts/**'
+      - 'crates/qevu-inference/**'
+      - 'apps/desktop/src-tauri/src/runtime.rs'
       - '.github/workflows/model-qualification.yml'
   push:
     branches: [main]
@@ -75,6 +77,21 @@ jobs:
           $inputs = Join-Path $env:RUNNER_TEMP 'qualification/inputs.json'
           $result = Join-Path $env:RUNNER_TEMP 'qualification-result.json'
           node scripts/qualify-inference.mjs --inputs $inputs --backend cpu --output $result
+
+      - name: Exercise packaged runtime through Rust
+        timeout-minutes: 25
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'qualification'
+          $env:QEVU_RUNTIME_CACHE = $directory
+          node scripts/prepare-desktop-runtime.mjs --offline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $resources = (Resolve-Path 'apps/desktop/src-tauri/gen/runtime').Path
+          $inventory = Get-Content (Join-Path $resources 'inventory.json') -Raw | ConvertFrom-Json
+          $inputs = Get-Content (Join-Path $directory 'inputs.json') -Raw | ConvertFrom-Json
+          $inputs.server = Join-Path $resources $inventory.server
+          $env:QEVU_INFERENCE_INPUTS = Join-Path $directory 'packaged-inputs.json'
+          $inputs | ConvertTo-Json | Set-Content $env:QEVU_INFERENCE_INPUTS -Encoding utf8NoBOM
+          cargo test --release --locked -p qevu-inference --test real_smoke -- --ignored
 
       - name: Retain sanitized CPU result
         if: ${{ !cancelled() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure') }}

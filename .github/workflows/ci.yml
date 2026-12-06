@@ -83,6 +83,9 @@ jobs:
         working-directory: apps/desktop
         run: npm run build
 
+      - name: Prepare verified native runtime
+        run: node scripts/prepare-desktop-runtime.mjs
+
       - name: Check Rust formatting
         id: rustfmt
         run: cargo fmt --all -- --check
@@ -100,9 +103,15 @@ jobs:
         working-directory: apps/desktop
         run: npm run tauri -- build --no-bundle --target ${{ matrix.target }} -- --locked
 
-      - name: Archive macOS executable with its permissions
+      - name: Bundle the macOS application
         if: runner.os == 'macOS'
-        run: tar -czf "${RUNNER_TEMP}/qevu-desktop.tar.gz" -C target/aarch64-apple-darwin/release qevu-desktop
+        working-directory: apps/desktop
+        run: |
+          npm run tauri -- build --bundles app --config '{"bundle":{"active":true}}' --target aarch64-apple-darwin -- --locked
+
+      - name: Archive the macOS application
+        if: runner.os == 'macOS'
+        run: tar -czf "${RUNNER_TEMP}/qevu-desktop.tar.gz" -C target/aarch64-apple-darwin/release/bundle/macos Qevu.app
 
       - name: Retain macOS executable
         if: runner.os == 'macOS'
@@ -118,7 +127,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: application-${{ matrix.target }}
-          path: target/x86_64-pc-windows-msvc/release/qevu-desktop.exe
+          path: |
+            target/x86_64-pc-windows-msvc/release/qevu-desktop.exe
+            target/x86_64-pc-windows-msvc/release/runtime/
           if-no-files-found: error
           retention-days: 14
 

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Reads pinned text and runtime metadata from runtime/gemma-e2b.json.
- * [OUTPUT]: Publishes inputs.json after verifying the model and native server tree.
+ * [OUTPUT]: Publishes verified qualification inputs or supplies a private runtime-only tree.
  * [POS]: Node 22 build-time entry point for qualification on macOS arm64 and Windows x64.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -103,7 +103,7 @@ async function extractArchive(archive, directory, serverName) {
 }
 
 // Compare the entire tree: additional DLLs and changed dylib links affect what the server loads.
-async function compareRuntime(expected, actual) {
+export async function compareRuntime(expected, actual) {
   if (!(await lstat(actual)).isDirectory()) throw new Error("Invalid runtime directory");
   const names = (await readdir(expected)).sort();
   const installed = (await readdir(actual)).sort();
@@ -128,24 +128,51 @@ async function compareRuntime(expected, actual) {
   }
 }
 
-export async function provision(directory, {
-  manifest, platform = process.platform, arch = process.arch,
-  legacy = legacyDirectory, fetchArtifact = fetch,
-} = {}) {
-  manifest ??= JSON.parse(await readFile(manifestPath, "utf8"));
-  const archive = manifest.runtime.archives[`${platform}-${arch}`];
-  if (!archive) throw new Error(`Unsupported qualification target: ${platform}-${arch}`);
+async function nativeArchive(options) {
+  const manifest = options.manifest ?? JSON.parse(await readFile(manifestPath, "utf8"));
+  const platform = options.platform ?? process.platform;
+  const target = `${platform}-${options.arch ?? process.arch}`;
+  const archive = manifest.runtime.archives[target];
+  if (!["darwin-arm64", "win32-x64"].includes(target) || !archive) {
+    throw new Error(`Unsupported qualification target: ${target}`);
+  }
+  const legacy = options.legacy === undefined ? legacyDirectory : options.legacy;
+  return {
+    manifest, target, archive, legacy,
+    archiveSource: {
+      artifact: archive, snapshot: true, fetchArtifact: options.fetchArtifact ?? fetch,
+      legacy: legacy && platform === "darwin" && join(legacy, "runtime", "b12359-macos.tar.gz"),
+    },
+  };
+}
+
+// The callback can only consume the fresh extraction before its staging directory is removed.
+export async function withVerifiedRuntime(directory, consume, options = {}) {
+  const { manifest, target, archive, archiveSource } = await nativeArchive(options);
+  directory = resolve(directory);
+  await mkdir(directory, { recursive: true });
+  const staging = await mkdtemp(join(directory, ".qevu-stage-"));
+  try {
+    const bundle = await acquire({ directory, staging, ...archiveSource });
+    const tree = join(staging, "runtime");
+    await mkdir(tree);
+    const server = await extractArchive(bundle, tree, archive.server);
+    return await consume({ tree, server, target, runtime: manifest.runtime, archive });
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+export async function provision(directory, options = {}) {
+  const { manifest, archive, legacy, archiveSource } = await nativeArchive(options);
   const model = manifest.files.find((file) => file.role === "text");
   directory = resolve(directory);
   await mkdir(directory, { recursive: true });
   const staging = await mkdtemp(join(directory, ".qevu-stage-"));
   let generation;
   try {
-    const source = { directory, staging, fetchArtifact };
-    const bundle = await acquire({
-      ...source, artifact: archive, snapshot: true,
-      legacy: legacy && platform === "darwin" && join(legacy, "runtime", "b12359-macos.tar.gz"),
-    });
+    const source = { directory, staging, fetchArtifact: archiveSource.fetchArtifact };
+    const bundle = await acquire({ ...source, ...archiveSource });
     const modelPath = await acquire({
       ...source, artifact: model, legacy: legacy && join(legacy, "models", model.name),
     });

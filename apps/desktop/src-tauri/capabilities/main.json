@@ -1,6 +1,13 @@
 {
   "identifier": "main-window",
-  "description": "Allows the local Qevu window to read the application name and version.",
-  "windows": ["main"],
-  "permissions": ["allow-app-info"]
+  "description": "Read app metadata and control the private inference runtime.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-app-info",
+    "allow-runtime-start",
+    "allow-runtime-stop",
+    "allow-runtime-status"
+  ]
 }

@@ -8,7 +8,13 @@ publish = false
 tauri-build = { version = "=2.8.0", features = [] }
 
 [dependencies]
+qevu-inference = { path = "../../../crates/qevu-inference" }
 qevu-storage = { path = "../../../crates/qevu-storage" }
+tokio = { version = "=1.54.1", features = ["sync"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+hex = "=0.4.3"
+sha2 = "=0.11.3"
 qevu-core = { path = "../../../crates/qevu-core" }
 tauri = { version = "=2.13.0", features = [] }
 

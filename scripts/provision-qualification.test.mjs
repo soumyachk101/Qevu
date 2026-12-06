@@ -1,19 +1,22 @@
 /**
  * [INPUT]: Uses tiny local artifacts and injected HTTP responses with Node's test runner.
- * [OUTPUT]: Exercises integrity failures, interrupted transfers and offline reuse.
- * [POS]: Focused build-time tests for provision-qualification.mjs.
+ * [OUTPUT]: Exercises transfer integrity, offline reuse and desktop resource selection.
+ * [POS]: Build-time fixtures for qualification and desktop runtime provisioning.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import { prepareDesktopRuntime } from "./prepare-desktop-runtime.mjs";
 import { provision } from "./provision-qualification.mjs";
+
+const tar = process.platform === "win32" ? join(process.env.SystemRoot, "System32", "tar.exe") : "/usr/bin/tar";
 
 function artifact(name, content) {
   return {
@@ -87,7 +90,6 @@ test("publishes a complete server tree and revalidates sibling libraries on offl
   await chmod(join(payload, archive.server), 0o755);
   await writeFile(join(payload, "fixture.library"), "library");
   const path = join(root, archive.name);
-  const tar = process.platform === "win32" ? join(process.env.SystemRoot, "System32", "tar.exe") : "/usr/bin/tar";
   await promisify(execFile)(tar, ["-cf", path, "-C", payload, archive.server, "fixture.library"]);
   const data = await readFile(path);
   Object.assign(archive, artifact(archive.name, data));
@@ -112,3 +114,86 @@ test("publishes a complete server tree and revalidates sibling libraries on offl
   await assert.rejects(run(offline), /differs from the verified archive/);
   assert.equal(await readFile(sibling, "utf8"), "changed");
 });
+
+async function desktopFixture(t, target, alias) {
+  const root = await mkdtemp(join(tmpdir(), "qevu-desktop-fixture-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, "inputs");
+  const payload = join(root, "payload");
+  const destination = join(root, "gen", "runtime");
+  const windows = target === "win32-x64";
+  const server = windows ? "llama-server.exe" : "llama-server";
+  const library = windows ? "ggml-cpu-x64.dll" : "libllama.1.dylib";
+  const notice = windows ? "LICENSE-LLVM-OpenMP" : "LICENSE";
+  await mkdir(payload);
+  await writeFile(join(payload, server), "fixture server", { mode: 0o755 });
+  await writeFile(join(payload, library), "fixture library");
+  await writeFile(join(payload, notice), "fixture notice");
+  for (const excluded of ["fixture.gguf", "llama-cli.exe", "llama-cli", "token.txt"]) {
+    await writeFile(join(payload, excluded), "fixture excluded");
+  }
+  if (alias) await symlink(alias, join(payload, "libllama.dylib"));
+  const archivePath = join(root, "runtime.tar");
+  await promisify(execFile)(tar, ["-cf", archivePath, "-C", payload, "."]);
+  const bytes = await readFile(archivePath);
+  const archive = { ...artifact("runtime.tar", bytes), server };
+  const [platform, arch] = target.split("-");
+  const manifest = { runtime: { revision: "fixture-revision", archives: { [target]: archive } } };
+  const run = (fetchArtifact) => prepareDesktopRuntime(directory, destination, {
+    manifest, platform, arch, legacy: null, fetchArtifact,
+  });
+  return { directory, destination, library, notice, archive, bytes, run };
+}
+
+for (const target of ["darwin-arm64", "win32-x64"]) {
+  test(`runtime-only preparation selects native resources and reuses a verified cache: ${target}`, async (t) => {
+    const { directory, destination, library, notice, archive, bytes, run } = await desktopFixture(t, target);
+    const requests = [];
+    const inventory = await run((url) => {
+      requests.push(url);
+      return new Response(bytes);
+    });
+    assert.deepEqual(requests, [archive.url]);
+    assert.deepEqual(await readdir(directory), [archive.name]);
+    assert.deepEqual((await readdir(destination)).sort(), ["inventory.json", archive.server, library, "notices"].sort());
+    assert.equal(inventory.target, target);
+    assert.equal(inventory.revision, "fixture-revision");
+    assert.equal(inventory.archiveSha256, archive.sha256);
+    assert.equal(inventory.server, archive.server);
+    const paths = [archive.server, library, `notices/${notice}`];
+    if (target === "win32-x64") paths.push("notices/LICENSE-llama");
+    assert.deepEqual(inventory.files.map((file) => file.path), paths.sort());
+    for (const { path, sha256 } of inventory.files) {
+      assert.equal(createHash("sha256").update(await readFile(join(destination, path))).digest("hex"), sha256);
+    }
+    if (process.platform !== "win32") assert.ok((await stat(join(destination, inventory.server))).mode & 0o100);
+    const offline = () => assert.fail("unexpected network request");
+    await rm(destination, { recursive: true });
+    assert.deepEqual(await run(offline), inventory);
+    assert.deepEqual(await run(offline), inventory);
+
+    const corrupt = Buffer.from(bytes);
+    corrupt[0] ^= 1;
+    await writeFile(join(directory, archive.name), corrupt);
+    await assert.rejects(run(offline), /SHA-256/);
+    assert.deepEqual(JSON.parse(await readFile(join(destination, "inventory.json"), "utf8")), inventory);
+    assert.equal(await readFile(join(destination, inventory.server), "utf8"), "fixture server");
+  });
+}
+
+test("materializes internal dylib aliases", { skip: process.platform === "win32" }, async (t) => {
+  const { destination, bytes, run } = await desktopFixture(t, "darwin-arm64", "libllama.1.dylib");
+  await run(() => new Response(bytes));
+  const alias = join(destination, "libllama.dylib");
+  assert.ok((await lstat(alias)).isFile());
+  assert.equal(await readFile(alias, "utf8"), "fixture library");
+});
+
+test("rejects a library alias outside the extraction and preserves the previous resources",
+  { skip: process.platform === "win32" }, async (t) => {
+    const { destination, bytes, run } = await desktopFixture(t, "darwin-arm64", process.execPath);
+    await mkdir(destination, { recursive: true });
+    await writeFile(join(destination, "previous"), "previous resources");
+    await assert.rejects(run(() => new Response(bytes)), /outside/);
+    assert.deepEqual(await readdir(destination), ["previous"]);
+  });
