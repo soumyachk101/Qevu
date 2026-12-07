@@ -40,6 +40,7 @@ export function ImageAttachmentBar({
 	error,
 	onAttach,
 	onRemove,
+	onOpenSetup,
 }: {
 	capabilities: VisionCapabilities | null;
 	attachments: StagedImageInfo[];
@@ -47,6 +48,7 @@ export function ImageAttachmentBar({
 	error: string;
 	onAttach: () => void;
 	onRemove: (attachmentId: string) => void;
+	onOpenSetup?: () => void;
 }) {
 	const supported = Boolean(capabilities?.runtimeVisionReady);
 	const iconRef = useRef<AttachFileIconHandle>(null);
@@ -71,6 +73,15 @@ export function ImageAttachmentBar({
 				<AttachFileIcon ref={iconRef} size={18} aria-hidden="true" />
 				<span>Attach</span>
 			</button>
+			{!disabled && capabilities && !supported && onOpenSetup && (
+				<button
+					type="button"
+					className="attach-setup-btn"
+					onClick={onOpenSetup}
+				>
+					Set up Vision
+				</button>
+			)}
 			{capabilities && !supported && capabilities.reason && (
 				<span role="note" className="sr-only">
 					{capabilities.reason}

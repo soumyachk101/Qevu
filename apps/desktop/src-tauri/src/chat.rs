@@ -76,7 +76,28 @@ pub(crate) async fn chat_send(
     let state = app.state::<ManagedRuntime>();
     let mut current = state.try_lock().map_err(|_| "Runtime busy")?;
     let store = app.state::<Conversations>().selected(temporary).clone();
-    if current
+    let mut reload_for_vision = false;
+    if !image_ids.is_empty()
+        && current
+            .as_ref()
+            .is_some_and(|s| !s.runtime.supports_vision() && !s.has_loaded_projector())
+    {
+        let manager = app.state::<Models>().manager.clone();
+        reload_for_vision = tauri::async_runtime::spawn_blocking(move || {
+            manager
+                .status(qevu_models::ArtifactId::Projector)
+                .is_ok_and(|st| st == qevu_models::Status::Ready)
+        })
+        .await
+        .map_err(|_| "Model inspection failed".to_owned())?;
+    }
+    if reload_for_vision {
+        if let Some(mut old) = current.take() {
+            old.runtime.stop().map_err(|error| error.to_string())?;
+        }
+        *current =
+            Some(runtime::load(app.clone(), app.state::<Models>().manager.clone(), None).await?);
+    } else if current
         .as_mut()
         .is_none_or(|s| matches!(s.runtime.status(), Status::Stopped | Status::Failed(_)))
     {

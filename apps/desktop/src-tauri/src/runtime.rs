@@ -57,6 +57,10 @@ impl Session {
         self.id
     }
 
+    pub(crate) fn has_loaded_projector(&self) -> bool {
+        self._projector.is_some()
+    }
+
     pub(crate) fn begin_inference(&mut self) -> Result<(), &'static str> {
         if self.generation_active || matches!(self.runtime.status(), Status::Generating(_, _)) {
             return Err("runtime busy");
@@ -305,6 +309,29 @@ pub(crate) async fn runtime_status(
     })
 }
 
+fn evaluate_vision_capabilities(
+    projector_installed: bool,
+    active_session: Option<(bool, bool)>,
+) -> VisionCapabilities {
+    let runtime_vision_ready = match active_session {
+        Some((true, supports_vision)) => supports_vision,
+        Some((false, supports_vision)) => supports_vision || projector_installed,
+        None => projector_installed,
+    };
+    let reason = if !projector_installed {
+        Some("Optional Vision projector (gemma-4-E2B-it-mmproj.gguf) is not installed. Image mode cannot silently fall back to text.".into())
+    } else if !runtime_vision_ready {
+        Some("The loaded model runtime did not enable vision support.".into())
+    } else {
+        None
+    };
+    VisionCapabilities {
+        projector_installed,
+        runtime_vision_ready,
+        reason,
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn vision_capabilities(
     models: State<'_, crate::models::Models>,
@@ -318,23 +345,19 @@ pub(crate) async fn vision_capabilities(
     })
     .await
     .map_err(|_| "model inspection failed".to_owned())?;
-    let runtime_vision_ready = state
-        .try_lock()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(|s| s.runtime.supports_vision()))
-        .unwrap_or(false);
-    let reason = if !projector_installed {
-        Some("Optional Vision projector (gemma-4-E2B-it-mmproj.gguf) is not installed. Image mode cannot silently fall back to text.".into())
-    } else if !runtime_vision_ready {
-        Some("Start a vision-qualified runtime session to attach PNG images.".into())
-    } else {
-        None
-    };
-    Ok(VisionCapabilities {
+    let active_session = state.try_lock().ok().and_then(|mut guard| {
+        guard.as_mut().and_then(|s| {
+            if matches!(s.runtime.status(), Status::Stopped | Status::Failed(_)) {
+                None
+            } else {
+                Some((s.has_loaded_projector(), s.runtime.supports_vision()))
+            }
+        })
+    });
+    Ok(evaluate_vision_capabilities(
         projector_installed,
-        runtime_vision_ready,
-        reason,
-    })
+        active_session,
+    ))
 }
 
 #[cfg(test)]
@@ -367,5 +390,28 @@ mod tests {
     fn active_generation_blocks_expiration_at_the_boundary() {
         let started = Instant::now();
         assert!(!idle_expired(started, started + DEFAULT_IDLE_UNLOAD, true,));
+    }
+
+    #[test]
+    fn vision_capabilities_enable_cold_start_and_reload_when_projector_installed() {
+        let cold = evaluate_vision_capabilities(true, None);
+        assert!(cold.projector_installed);
+        assert!(cold.runtime_vision_ready);
+        assert!(cold.reason.is_none());
+
+        let text_only_running = evaluate_vision_capabilities(true, Some((false, false)));
+        assert!(text_only_running.runtime_vision_ready);
+    }
+
+    #[test]
+    fn vision_capabilities_reject_when_projector_missing_or_runtime_refused() {
+        let missing = evaluate_vision_capabilities(false, None);
+        assert!(!missing.projector_installed);
+        assert!(!missing.runtime_vision_ready);
+        assert!(missing.reason.as_deref().unwrap().contains("mmproj"));
+
+        let refused = evaluate_vision_capabilities(true, Some((true, false)));
+        assert!(!refused.runtime_vision_ready);
+        assert!(refused.reason.is_some());
     }
 }

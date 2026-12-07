@@ -887,7 +887,7 @@ button:disabled {
 	min-inline-size: 0;
 }
 
-.image-attachments > button {
+.image-attachments > button.attach-file-btn {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.4rem;
@@ -895,6 +895,22 @@ button:disabled {
 	padding: 0.25rem 0.75rem;
 	font-size: 0.8125rem;
 	background: var(--surface);
+}
+
+.image-attachments > button.attach-setup-btn {
+	min-block-size: 1.85rem;
+	padding: 0.15rem 0.55rem;
+	border: 0;
+	border-radius: 9999px;
+	background: transparent;
+	color: var(--secondary);
+	font-size: 0.75rem;
+	font-weight: 500;
+}
+
+.image-attachments > button.attach-setup-btn:hover:enabled {
+	background: var(--surface-subtle);
+	color: var(--accent);
 }
 
 .attach-file-icon {
