@@ -62,6 +62,7 @@ function ScopedSearch({ temporary, onSelect }: SearchProps) {
 			<input
 				id="conversation-search"
 				type="search"
+				placeholder="Search history (⌘K)"
 				autoComplete="off"
 				spellCheck={false}
 				maxLength={256}

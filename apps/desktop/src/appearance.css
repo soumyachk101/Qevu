@@ -6,41 +6,108 @@
  */
 :root[data-theme="light"] {
 	color-scheme: light;
-	--surface: #f8f7fa;
-	--text: #24212b;
-	--secondary: #5b5664;
-	--accent: #66508b;
+	--bg-shell: #f0f4f9;
+	--surface: #ffffff;
+	--surface-subtle: #e9eef6;
+	--composer-bg: #f0f4f9;
+	--user-bubble: #e9eef6;
+	--text: #1f1f1f;
+	--secondary: #444746;
+	--accent: #0b57d0;
+	--accent-contrast: #ffffff;
+	--divider: #dde3ea;
+	--border-strong: #747775;
+	--composer-border: rgba(11, 87, 208, 0.12);
+	--sidebar-edge: rgba(17, 24, 39, 0.07);
+	--greeting-end: #2563eb;
+	--aura: rgba(11, 87, 208, 0.055);
+	--error-text: #b91c1c;
+	--selection: #d3e3fd;
+	--selection-text: #041e49;
+	--shadow-composer:
+		0 4px 20px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 :root[data-theme="dark"] {
 	color-scheme: dark;
-	--surface: #1c1a20;
-	--text: #f3f0f6;
-	--secondary: #c2bccb;
-	--accent: #ccb3ed;
+	--bg-shell: #1e1f20;
+	--surface: #131314;
+	--surface-subtle: #282a2c;
+	--composer-bg: #1e1f20;
+	--user-bubble: #282a2c;
+	--text: #e3e3e3;
+	--secondary: #a8b0bc;
+	--accent: #a8c7fa;
+	--accent-contrast: #062e6f;
+	--divider: #303236;
+	--border-strong: #5f6368;
+	--composer-border: rgba(255, 255, 255, 0.09);
+	--sidebar-edge: rgba(255, 255, 255, 0.06);
+	--greeting-end: #e3e3e3;
+	--aura: rgba(122, 166, 255, 0.09);
+	--error-text: #fca5a5;
+	--selection: #004a77;
+	--selection-text: #c2e7ff;
+	--shadow-composer:
+		0 10px 30px rgba(0, 0, 0, 0.42), 0 1px 4px rgba(0, 0, 0, 0.28);
 }
 
 .appearance-settings {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.15rem;
 	min-inline-size: 0;
-	margin: 1rem 0;
+	margin: 0;
 	border: 0;
-	padding: 0;
+	border-radius: 9999px;
+	padding: 0.15rem;
+	background: var(--surface-subtle);
 }
 
 .appearance-settings > legend {
-	padding: 0;
-	font-weight: 600;
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
 }
 
 .appearance-settings > label {
+	position: relative;
 	display: inline-flex;
 	align-items: center;
-	gap: 0.4rem;
-	padding: 0.5rem 1rem 0.5rem 0;
+	justify-content: center;
+	min-block-size: 1.85rem;
+	padding: 0.2rem 0.65rem;
+	border-radius: 9999px;
+	font-size: 0.8125rem;
+	color: var(--secondary);
 	cursor: pointer;
+	transition:
+		background-color 120ms ease,
+		color 120ms ease;
+}
+
+.appearance-settings > label:hover {
+	color: var(--text);
+}
+
+.appearance-settings > label:has(input:checked) {
+	background: var(--surface);
+	color: var(--text);
+	font-weight: 600;
+}
+
+.appearance-settings > label:has(input:focus-visible) {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
 }
 
 .appearance-settings > label > input {
+	position: absolute;
+	opacity: 0;
+	inline-size: 1px;
+	block-size: 1px;
 	margin: 0;
-	accent-color: var(--accent);
+	pointer-events: none;
 }

@@ -6,6 +6,9 @@
 fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "app_info",
+        "app_update_check",
+        "app_update_install",
+        "app_restart",
         "chat_new",
         "chat_list",
         "chat_history",

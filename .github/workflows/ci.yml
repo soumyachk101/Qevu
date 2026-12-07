@@ -108,6 +108,12 @@ jobs:
         working-directory: apps/desktop
         run: npm run tauri -- build --bundles app,dmg --no-sign --target aarch64-apple-darwin -- --locked
 
+      - name: Apply macOS DMG artwork and Finder layout
+        if: runner.os == 'macOS'
+        run: |
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          python3 scripts/polish-macos-dmg.py --app target/aarch64-apple-darwin/release/bundle/macos/Qevu.app --background apps/desktop/src-tauri/icons/dmg-background.png --icon apps/desktop/src-tauri/icons/icon.icns --out "target/aarch64-apple-darwin/release/bundle/dmg/Qevu_${VERSION}_aarch64.dmg"
+
       - name: Verify macOS installer lifecycle
         id: verify_macos
         if: runner.os == 'macOS'

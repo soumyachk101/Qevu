@@ -22,6 +22,7 @@ mod runtime;
 #[cfg(test)]
 mod security_audit;
 mod tools;
+mod updates;
 mod voice;
 mod web;
 
@@ -66,6 +67,9 @@ fn main() {
         .manage(voice::VoiceSession::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            updates::app_update_check,
+            updates::app_update_install,
+            updates::app_restart,
             conversations::chat_new,
             conversations::chat_list,
             conversations::chat_history,

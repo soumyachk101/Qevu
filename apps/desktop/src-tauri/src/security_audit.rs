@@ -97,6 +97,9 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
     );
     let expected = [
         "allow-app-info",
+        "allow-app-update-check",
+        "allow-app-update-install",
+        "allow-app-restart",
         "allow-chat-new",
         "allow-chat-list",
         "allow-chat-history",

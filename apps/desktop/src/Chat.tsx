@@ -4,16 +4,6 @@
  * [POS]: Each conversation view owns its draft and retires its channel when the selection changes.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { ConversationSearch } from "./ConversationSearch";
-import { ImageAttachmentBar } from "./ImageAttachmentBar";
-import {
-	discardPreparedImage,
-	pickAndPrepareImage,
-	type StagedImageInfo,
-	type VisionCapabilities,
-	visionCapabilities,
-} from "./lib/ipc/media";
-import { PersonalMemory } from "./PersonalMemory";
 import {
 	lazy,
 	Suspense,
@@ -22,11 +12,14 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { AudioLinesIcon, type AudioLinesIconHandle } from "./AudioLinesIcon";
+import { ConversationSearch } from "./ConversationSearch";
+import { ImageAttachmentBar } from "./ImageAttachmentBar";
 import {
 	type Branch,
-	type ExportPayload,
 	createBranch,
 	deleteBranch,
+	type ExportPayload,
 	exportBranch,
 	listBranches,
 } from "./lib/ipc/backup";
@@ -42,6 +35,20 @@ import {
 	stopChat,
 	type VerifiedCitation,
 } from "./lib/ipc/chat";
+import {
+	discardPreparedImage,
+	pickAndPrepareImage,
+	type StagedImageInfo,
+	type VisionCapabilities,
+	visionCapabilities,
+} from "./lib/ipc/media";
+import {
+	getVoiceCapabilities,
+	startVoiceRecording,
+	stopVoiceRecording,
+} from "./lib/ipc/voice";
+import { PersonalMemory } from "./PersonalMemory";
+import type { SettingsSection } from "./SettingsPage";
 
 const Markdown = lazy(async () => ({
 	default: (await import("./MessageContent")).MessageContent,
@@ -118,6 +125,8 @@ function ConversationView({
 	refreshTitles,
 	selectedProjectId,
 	selectedProjectName,
+	needsModelSetup,
+	onOpenSettings,
 	onOpenCitation,
 }: {
 	temporary: boolean;
@@ -125,6 +134,8 @@ function ConversationView({
 	refreshTitles: () => void;
 	selectedProjectId: string | null;
 	selectedProjectName: string | null;
+	needsModelSetup?: boolean;
+	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 }) {
 	const [messages, setMessages] = useState<Message[]>([]);
@@ -155,8 +166,50 @@ function ConversationView({
 	const run = useRef<Run | null>(null);
 	const historyVersion = useRef(0);
 	const transcript = useRef<HTMLElement>(null);
+	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const nearBottom = useRef(true);
+	const [showScrollBottom, setShowScrollBottom] = useState(false);
+	const [copiedOrdinal, setCopiedOrdinal] = useState<number | null>(null);
+	const [voiceRecording, setVoiceRecording] = useState(false);
+	const voiceIconRef = useRef<AudioLinesIconHandle>(null);
 	const id = conversation.id;
+
+	async function toggleAudioMode() {
+		setNotice("");
+		if (voiceRecording) {
+			try {
+				const text = await stopVoiceRecording();
+				setVoiceRecording(false);
+				if (text.trim()) {
+					setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text));
+					composerInput.current?.focus();
+				}
+			} catch {
+				setVoiceRecording(false);
+				setNotice("Couldn’t transcribe offline audio.");
+			}
+			return;
+		}
+		try {
+			const caps = await getVoiceCapabilities();
+			if (caps.sttAvailable) {
+				await startVoiceRecording();
+				setVoiceRecording(true);
+				return;
+			}
+			if (onOpenSettings) {
+				onOpenSettings("voice");
+			} else {
+				setNotice(caps.reason || "Offline voice input unavailable.");
+			}
+		} catch {
+			if (onOpenSettings) {
+				onOpenSettings("voice");
+			} else {
+				setNotice("Offline voice input unavailable.");
+			}
+		}
+	}
 
 	const loadBranches = useCallback(async () => {
 		try {
@@ -429,58 +482,81 @@ function ConversationView({
 				: phase === "streaming"
 					? "Generating response…"
 					: "";
+	const hasMessages = messages.length > 0 || Boolean(live);
+	const showConversationTools =
+		hasMessages || branches.length > 1 || Boolean(exportPreview);
 	return (
 		<section className="conversation" aria-label="Selected conversation">
-			<h3>{conversation.title || "New conversation"}</h3>
-			<div className="conversation-tools">
-				{branches.length > 0 && (
-					<>
-						<label htmlFor="branch-select">Branch</label>
-						<select
-							id="branch-select"
-							value={branchId}
-							disabled={busy}
-							onChange={(event) => {
-								setBranchId(event.target.value);
-								setExportPreview(null);
-							}}
-						>
-							{branches.map((branch, index) => (
-								<option key={branch.id} value={branch.id}>
-									{branch.isRoot
-										? "Main branch"
-										: `Branch ${index} (from #${branch.ancestorOrdinal ?? "?"})`}
-								</option>
-							))}
-						</select>
-						{branchId !== id && (
-							<button
-								type="button"
-								disabled={busy}
-								onClick={handleDeleteBranch}
-							>
-								Delete branch
-							</button>
+			<div
+				className={
+					hasMessages || selectedProjectName
+						? "conversation-header"
+						: "conversation-header sr-only"
+				}
+			>
+				<div className="conversation-title-group">
+					<h3>{conversation.title || "New conversation"}</h3>
+					{selectedProjectName && (
+						<p className="grounded-banner">
+							Grounded in project: {selectedProjectName}
+						</p>
+					)}
+				</div>
+				{showConversationTools && (
+					<div className="conversation-tools">
+						{branches.length > 1 && (
+							<>
+								<label htmlFor="branch-select">Branch</label>
+								<select
+									id="branch-select"
+									value={branchId}
+									disabled={busy}
+									onChange={(event) => {
+										setBranchId(event.target.value);
+										setExportPreview(null);
+									}}
+								>
+									{branches.map((branch, index) => (
+										<option key={branch.id} value={branch.id}>
+											{branch.isRoot
+												? "Main branch"
+												: `Branch ${index} (from #${branch.ancestorOrdinal ?? "?"})`}
+										</option>
+									))}
+								</select>
+								{branchId !== id && (
+									<button
+										type="button"
+										disabled={busy}
+										onClick={handleDeleteBranch}
+									>
+										Delete branch
+									</button>
+								)}
+							</>
 						)}
-					</>
+						<button
+							type="button"
+							disabled={busy || loading || historyError}
+							onClick={() => void handleExport("markdown")}
+						>
+							Export Markdown
+						</button>
+						<button
+							type="button"
+							disabled={busy || loading || historyError}
+							onClick={() => void handleExport("json")}
+						>
+							Export JSON
+						</button>
+					</div>
 				)}
-				<button
-					type="button"
-					disabled={busy || loading || historyError}
-					onClick={() => void handleExport("markdown")}
-				>
-					Export Markdown
-				</button>
-				<button
-					type="button"
-					disabled={busy || loading || historyError}
-					onClick={() => void handleExport("json")}
-				>
-					Export JSON
-				</button>
 			</div>
 			{exportPreview && (
-				<section aria-label="Plaintext export preview">
+				<section
+					className="export-preview-drawer"
+					aria-label="Plaintext export preview"
+				>
 					<p role="alert">{exportPreview.warning}</p>
 					<textarea
 						aria-label="Plaintext export content"
@@ -493,198 +569,423 @@ function ConversationView({
 					</button>
 				</section>
 			)}
-			<section
-				className="transcript"
-				ref={transcript}
-				// biome-ignore lint/a11y/noNoninteractiveTabindex: Allow keyboard scrolling inside the transcript.
-				tabIndex={0}
-				aria-label="Messages"
-				onScroll={(event) => {
-					const box = event.currentTarget;
-					nearBottom.current =
-						box.scrollHeight - box.clientHeight - box.scrollTop <= 48;
-				}}
-			>
-				{messages.map((message) => (
-					<article
-						className="message"
-						id={`message-${message.ordinal}`}
-						key={message.ordinal}
-					>
-						<strong>{message.role === "user" ? "You" : "Qevu"}</strong>
-						{message.state && message.state !== "completed" && (
-							<span className="message-state"> · {message.state}</span>
-						)}
-						{message.role === "assistant" ? (
-							<>
-								<AssistantText text={message.content} />
-								<CitationLinks
-									citations={message.citations}
-									onOpenCitation={onOpenCitation}
-								/>
-							</>
-						) : (
-							<p>{message.content}</p>
-						)}
-						{message.id && message.state !== "running" && !busy && (
+			<div className="transcript-stage">
+				{messages.length >= 4 && (
+					<nav className="checkpoint-rail" aria-label="Message checkpoints">
+						<span>Jump to turn:</span>
+						{messages.map((message) => (
 							<button
+								key={message.ordinal}
 								type="button"
+								className="checkpoint-chip"
+								aria-label={`Jump to message ${message.ordinal}`}
 								onClick={() => {
-									if (message.id) void handleCreateBranch(message.id);
+									document
+										.getElementById(`message-${message.ordinal}`)
+										?.scrollIntoView({ behavior: "smooth", block: "start" });
 								}}
 							>
-								Branch from message
+								#{message.ordinal}
 							</button>
-						)}
-					</article>
-				))}
-				{live && (
-					<>
-						<article className="message">
-							<strong>You</strong>
-							<p>{live.input}</p>
-						</article>
-						<article className="message">
-							<strong>Qevu</strong>
-							<AssistantText text={live.output} streaming />
-							<CitationLinks
-								citations={live.citations}
-								onOpenCitation={onOpenCitation}
-							/>
-						</article>
-					</>
+						))}
+					</nav>
 				)}
-				{!messages.length && !live && !historyError && (
-					<p>{loading ? "Loading messages…" : "No messages yet."}</p>
-				)}
-			</section>
-			{historyError && (
-				<div role="alert">
-					Couldn’t read the conversation history.{" "}
-					<button type="button" onClick={loadHistory}>
-						Reload history
-					</button>
-				</div>
-			)}
-			{budget && (
-				<p className="budget">
-					{budget.promptTokens} prompt tokens · {budget.outputReserve} reserved
-					for output · {budget.safetyMargin} safety margin ·{" "}
-					{budget.contextTokens} context tokens
-					{budget.omittedTurns > 0 && (
-						<>
-							<br />
-							Earlier turns omitted from this prompt: {budget.omittedTurns}.
-						</>
-					)}
-				</p>
-			)}
-			{selectedProjectName && (
-				<p className="grounded-banner">
-					Grounded in project: {selectedProjectName}
-				</p>
-			)}
-			<form
-				className="composer"
-				onSubmit={(event) => {
-					event.preventDefault();
-					void send(draft);
-				}}
-			>
-				<label htmlFor="chat-message">Message</label>
-				<textarea
-					id="chat-message"
-					rows={3}
-					value={draft}
-					readOnly={busy}
-					aria-describedby="chat-shortcuts"
-					onChange={(event) => setDraft(event.target.value)}
-					onKeyDown={(event) => {
-						if (
-							event.key === "Enter" &&
-							!event.shiftKey &&
-							!event.nativeEvent.isComposing &&
-							event.nativeEvent.keyCode !== 229
-						) {
-							event.preventDefault();
-							void send(draft);
-						}
-					}}
-				/>
-				<small id="chat-shortcuts">
-					Enter to send · Shift+Enter for a new line · Escape to stop
-				</small>
-				<ImageAttachmentBar
-					capabilities={vision}
-					attachments={attachments}
-					disabled={busy || loading || historyError}
-					error={imageError}
-					onAttach={async () => {
-						setImageError("");
-						try {
-							const picked = await pickAndPrepareImage();
-							if (picked) {
-								setAttachments((prev) => [...prev.slice(-3), picked]);
-							}
-						} catch (err) {
-							setImageError(
-								err instanceof Error
-									? err.message
-									: typeof err === "string"
-										? err
-										: "Couldn’t attach PNG image.",
-							);
-						}
-					}}
-					onRemove={(attachmentId) => {
-						setAttachments((prev) =>
-							prev.filter((item) => item.attachmentId !== attachmentId),
+				<section
+					className={
+						!messages.length && !live && !historyError
+							? "transcript transcript-empty"
+							: "transcript"
+					}
+					ref={transcript}
+					// biome-ignore lint/a11y/noNoninteractiveTabindex: Allow keyboard scrolling inside the transcript.
+					tabIndex={0}
+					aria-label="Messages"
+					onScroll={(event) => {
+						const box = event.currentTarget;
+						const atBottom =
+							box.scrollHeight - box.clientHeight - box.scrollTop <= 48;
+						nearBottom.current = atBottom;
+						setShowScrollBottom(
+							!atBottom && box.scrollHeight > box.clientHeight + 48,
 						);
-						void discardPreparedImage(attachmentId).catch(() => {});
 					}}
-				/>
-				<div className="chat-actions">
+				>
+					<div className="transcript-inner">
+						{messages.map((message) => (
+							<article
+								className={`message message-${message.role}`}
+								id={`message-${message.ordinal}`}
+								key={message.ordinal}
+							>
+								<div className="message-header">
+									{message.role === "assistant" && (
+										<svg
+											className="assistant-sparkle"
+											width="18"
+											height="18"
+											viewBox="0 0 24 24"
+											fill="currentColor"
+											aria-hidden="true"
+										>
+											<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+										</svg>
+									)}
+									<strong>{message.role === "user" ? "You" : "Qevu"}</strong>
+									{message.state && message.state !== "completed" && (
+										<span className="message-state"> · {message.state}</span>
+									)}
+								</div>
+								{message.role === "assistant" ? (
+									<>
+										<AssistantText text={message.content} />
+										<CitationLinks
+											citations={message.citations}
+											onOpenCitation={onOpenCitation}
+										/>
+									</>
+								) : (
+									<p>{message.content}</p>
+								)}
+								<div className="message-actions">
+									{message.role === "assistant" && (
+										<button
+											type="button"
+											onClick={() => {
+												void navigator.clipboard
+													?.writeText(message.content)
+													.then(() => {
+														setCopiedOrdinal(message.ordinal);
+													})
+													.catch(() => {});
+											}}
+										>
+											{copiedOrdinal === message.ordinal
+												? "Copied"
+												: "Copy reply"}
+										</button>
+									)}
+									{message.id && message.state !== "running" && !busy && (
+										<button
+											type="button"
+											onClick={() => {
+												if (message.id) void handleCreateBranch(message.id);
+											}}
+										>
+											Branch from message
+										</button>
+									)}
+								</div>
+							</article>
+						))}
+						{live && (
+							<>
+								<article className="message message-user">
+									<div className="message-header">
+										<strong>You</strong>
+									</div>
+									<p>{live.input}</p>
+								</article>
+								<article className="message message-assistant">
+									<div className="message-header">
+										<svg
+											className="assistant-sparkle"
+											width="18"
+											height="18"
+											viewBox="0 0 24 24"
+											fill="currentColor"
+											aria-hidden="true"
+										>
+											<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+										</svg>
+										<strong>Qevu</strong>
+										<span className="message-state"> · generating</span>
+									</div>
+									<AssistantText text={live.output} streaming />
+									<CitationLinks
+										citations={live.citations}
+										onOpenCitation={onOpenCitation}
+									/>
+								</article>
+							</>
+						)}
+						{!messages.length && !live && !historyError && (
+							<div className="chat-empty-state">
+								{loading ? (
+									<p role="status">Loading messages…</p>
+								) : (
+									<>
+										<span className="chat-hero-badge">On-Device AI</span>
+										<div className="chat-empty-heading">
+											<svg
+												className="assistant-sparkle"
+												width="28"
+												height="28"
+												viewBox="0 0 24 24"
+												fill="currentColor"
+												aria-hidden="true"
+											>
+												<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+											</svg>
+											<h4>Hello, ready when you are</h4>
+										</div>
+										<p>
+											Everything runs locally on your Mac. No cloud account or
+											usage limits.
+										</p>
+										{needsModelSetup && onOpenSettings && (
+											<button
+												type="button"
+												className="setup-nudge-pill"
+												onClick={() => onOpenSettings("models")}
+											>
+												Download or import a local model in Settings
+											</button>
+										)}
+										<div className="starter-prompts">
+											{[
+												"Summarize my selected project sources",
+												"Compare two technical options concisely",
+												"Turn rough notes into a clear checklist",
+											].map((prompt) => (
+												<button
+													key={prompt}
+													type="button"
+													className="starter-prompt-btn"
+													onClick={() => {
+														setDraft(prompt);
+														composerInput.current?.focus();
+													}}
+												>
+													{prompt}
+												</button>
+											))}
+										</div>
+									</>
+								)}
+							</div>
+						)}
+						{historyError && (
+							<div role="alert">
+								Couldn’t read the conversation history.{" "}
+								<button type="button" onClick={loadHistory}>
+									Reload history
+								</button>
+							</div>
+						)}
+					</div>
+				</section>
+				{showScrollBottom && (
 					<button
-						type="submit"
-						disabled={busy || loading || historyError || !draft.trim()}
+						type="button"
+						className="scroll-to-bottom"
+						onClick={() => {
+							const box = transcript.current;
+							if (!box) return;
+							box.scrollTop = box.scrollHeight;
+							nearBottom.current = true;
+							setShowScrollBottom(false);
+						}}
 					>
-						Send
+						Scroll to latest
 					</button>
-					{busy && (
-						<button
-							type="button"
-							disabled={phase !== "streaming"}
-							onClick={stop}
-						>
-							Stop
-						</button>
-					)}
-					{!busy && retry && (!draft || draft === retry) && (
-						<button
-							type="button"
-							disabled={loading || historyError}
-							onClick={() => send(retry)}
-						>
-							Retry message
-						</button>
-					)}
-				</div>
-			</form>
-			<p role="status">{[status, notice].filter(Boolean).join(" ")}</p>
-			{!temporary && <PersonalMemory conversationId={id} messages={messages} />}
+				)}
+			</div>
+			<div
+				className={
+					!messages.length && !live && !historyError
+						? "composer-dock composer-dock-idle"
+						: "composer-dock"
+				}
+			>
+				<form
+					className="composer"
+					onSubmit={(event) => {
+						event.preventDefault();
+						void send(draft);
+					}}
+				>
+					<label htmlFor="chat-message">Message</label>
+					<textarea
+						ref={composerInput}
+						id="chat-message"
+						rows={2}
+						placeholder="Ask anything locally…"
+						value={draft}
+						readOnly={busy}
+						aria-describedby="chat-shortcuts"
+						onChange={(event) => setDraft(event.target.value)}
+						onKeyDown={(event) => {
+							if (
+								event.key === "Enter" &&
+								!event.shiftKey &&
+								!event.nativeEvent.isComposing &&
+								event.nativeEvent.keyCode !== 229
+							) {
+								event.preventDefault();
+								void send(draft);
+							}
+						}}
+					/>
+					<div className="composer-footer">
+						<small id="chat-shortcuts" className="sr-only">
+							Enter to send · Shift+Enter for a new line · Escape to stop
+						</small>
+						<ImageAttachmentBar
+							capabilities={vision}
+							attachments={attachments}
+							disabled={busy || loading || historyError}
+							error={imageError}
+							onAttach={async () => {
+								setImageError("");
+								try {
+									const picked = await pickAndPrepareImage();
+									if (picked) {
+										setAttachments((prev) => [...prev.slice(-3), picked]);
+									}
+								} catch (err) {
+									setImageError(
+										err instanceof Error
+											? err.message
+											: typeof err === "string"
+												? err
+												: "Couldn’t attach PNG image.",
+									);
+								}
+							}}
+							onRemove={(attachmentId) => {
+								setAttachments((prev) =>
+									prev.filter((item) => item.attachmentId !== attachmentId),
+								);
+								void discardPreparedImage(attachmentId).catch(() => {});
+							}}
+						/>
+						<div className="chat-actions">
+							{!busy && retry && (!draft || draft === retry) && (
+								<button
+									type="button"
+									disabled={loading || historyError}
+									onClick={() => send(retry)}
+								>
+									Retry message
+								</button>
+							)}
+							{busy && (
+								<button
+									type="button"
+									disabled={phase !== "streaming"}
+									onClick={stop}
+								>
+									Stop
+								</button>
+							)}
+							<button
+								type="button"
+								className={
+									voiceRecording
+										? "voice-mode-btn is-recording"
+										: "voice-mode-btn"
+								}
+								aria-label={
+									voiceRecording ? "Stop audio recording" : "Audio mode"
+								}
+								aria-pressed={voiceRecording}
+								title={
+									voiceRecording
+										? "Stop and insert offline voice transcript"
+										: "Offline mic & audio mode"
+								}
+								disabled={busy || loading || historyError}
+								onMouseEnter={() => voiceIconRef.current?.startAnimation()}
+								onMouseLeave={() => voiceIconRef.current?.stopAnimation()}
+								onClick={() => void toggleAudioMode()}
+							>
+								<AudioLinesIcon
+									ref={voiceIconRef}
+									size={18}
+									active={voiceRecording}
+								/>
+							</button>
+							<button
+								type="submit"
+								disabled={busy || loading || historyError || !draft.trim()}
+							>
+								<svg
+									width="15"
+									height="15"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="2.4"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									aria-hidden="true"
+								>
+									<path d="M12 19V5" />
+									<path d="m5 12 7-7 7 7" />
+								</svg>
+								Send
+							</button>
+						</div>
+					</div>
+				</form>
+				{(status || notice || budget) && (
+					<div className="composer-meta">
+						<p role="status">{[status, notice].filter(Boolean).join(" ")}</p>
+						{budget && (
+							<p
+								className="budget"
+								title={`${budget.promptTokens} prompt tokens · ${budget.outputReserve} reserved · ${budget.contextTokens} max context`}
+							>
+								Context: {budget.promptTokens} / {budget.contextTokens}
+								<span className="sr-only">
+									{" "}
+									({budget.promptTokens} prompt tokens · {budget.outputReserve}{" "}
+									reserved for output · {budget.safetyMargin} safety margin ·{" "}
+									{budget.contextTokens} context tokens)
+								</span>
+								{budget.omittedTurns > 0 && (
+									<>
+										{" · "}
+										<span className="sr-only">
+											Earlier turns omitted from this prompt:{" "}
+											{budget.omittedTurns}.{" "}
+										</span>
+										{budget.omittedTurns} earlier omitted
+									</>
+								)}
+							</p>
+						)}
+					</div>
+				)}
+				{!temporary && (messages.length > 0 || Boolean(live)) && (
+					<PersonalMemory conversationId={id} messages={messages} />
+				)}
+			</div>
 		</section>
 	);
 }
 
 function Conversations({
 	temporary,
+	onToggleTemporary,
+	sidebarOpen,
+	onToggleSidebar,
 	selectedProjectId,
 	selectedProjectName,
+	needsModelSetup,
+	availableUpdate,
+	onOpenSettings,
 	onOpenCitation,
 }: {
 	temporary: boolean;
+	onToggleTemporary: (value: boolean) => void;
+	sidebarOpen: boolean;
+	onToggleSidebar: (open: boolean) => void;
 	selectedProjectId: string | null;
 	selectedProjectName: string | null;
+	needsModelSetup: boolean;
+	availableUpdate: string | null;
+	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 }) {
 	const [items, setItems] = useState<Conversation[]>([]);
@@ -692,7 +993,6 @@ function Conversations({
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
-	const [sidebarOpen, setSidebarOpen] = useState(true);
 	const creatingRef = useRef(false);
 	const mounted = useRef(false);
 	const request = useRef(0);
@@ -763,7 +1063,7 @@ function Conversations({
 				if (search) {
 					search.focus();
 				} else {
-					setSidebarOpen(true);
+					onToggleSidebar(true);
 					requestAnimationFrame(() =>
 						document.getElementById("conversation-search")?.focus(),
 					);
@@ -777,7 +1077,7 @@ function Conversations({
 		}
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);
-	}, [create]);
+	}, [create, onToggleSidebar]);
 
 	const conversation = items.find((row) => row.id === selected);
 	return (
@@ -786,26 +1086,31 @@ function Conversations({
 				sidebarOpen ? "chat-layout" : "chat-layout chat-layout-collapsed"
 			}
 		>
-			<div className="chat-toolbar">
-				<button
-					type="button"
-					aria-expanded={sidebarOpen}
-					aria-controls="chat-sidebar-panel"
-					onClick={() => setSidebarOpen((open) => !open)}
-				>
-					{sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-				</button>
-			</div>
 			{sidebarOpen && (
 				<aside
 					id="chat-sidebar-panel"
 					className="chat-sidebar"
 					aria-label="Conversation history"
 				>
-					<h3>
-						{temporary ? "Temporary conversations" : "Saved conversations"}
-					</h3>
-					<button type="button" disabled={creating || loading} onClick={create}>
+					<div className="chat-sidebar-brand">
+						<svg
+							className="brand-sparkle"
+							width="20"
+							height="20"
+							viewBox="0 0 24 24"
+							fill="currentColor"
+							aria-hidden="true"
+						>
+							<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+						</svg>
+						<span className="brand-name">qevu</span>
+					</div>
+					<button
+						type="button"
+						className="new-chat-btn"
+						disabled={creating || loading}
+						onClick={create}
+					>
 						New conversation
 					</button>
 					<ConversationSearch
@@ -819,6 +1124,9 @@ function Conversations({
 							setSelected(id);
 						}}
 					/>
+					<div className="chat-sidebar-header">
+						<h3>{temporary ? "Temporary conversations" : "Recent"}</h3>
+					</div>
 					{loading && <p role="status">Loading conversations…</p>}
 					{error && (
 						<p role="alert">
@@ -844,21 +1152,172 @@ function Conversations({
 							</li>
 						))}
 					</ul>
+					{onOpenSettings && (
+						<div className="chat-sidebar-footer">
+							<button
+								type="button"
+								className="sidebar-settings-btn"
+								onClick={() =>
+									onOpenSettings(
+										availableUpdate
+											? "updates"
+											: needsModelSetup
+												? "models"
+												: "general",
+									)
+								}
+							>
+								<svg
+									width="16"
+									height="16"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="2"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									aria-hidden="true"
+								>
+									<circle cx="12" cy="12" r="3" />
+									<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" />
+								</svg>
+								<span>Settings</span>
+								{availableUpdate ? (
+									<span className="sidebar-setup-badge">Update</span>
+								) : (
+									needsModelSetup && (
+										<span className="sidebar-setup-badge">Setup</span>
+									)
+								)}
+							</button>
+						</div>
+					)}
 				</aside>
 			)}
-			{conversation ? (
-				<ConversationView
-					key={conversation.id}
-					temporary={temporary}
-					conversation={conversation}
-					refreshTitles={refresh}
-					selectedProjectId={selectedProjectId}
-					selectedProjectName={selectedProjectName}
-					onOpenCitation={onOpenCitation}
-				/>
-			) : (
-				!loading && !error && <p>Start a new conversation to send a message.</p>
-			)}
+			<div className="chat-main">
+				<div className="chat-heading">
+					<div className="chat-heading-left">
+						<button
+							type="button"
+							className="sidebar-toggle-icon-btn"
+							title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+							aria-expanded={sidebarOpen}
+							aria-controls="chat-sidebar-panel"
+							onClick={() => onToggleSidebar(!sidebarOpen)}
+						>
+							<svg
+								width="18"
+								height="18"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="1.9"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								aria-hidden="true"
+							>
+								<rect width="18" height="18" x="3" y="3" rx="2" />
+								<path d="M9 3v18" />
+							</svg>
+							<span className="sr-only">
+								{sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+							</span>
+						</button>
+						{!sidebarOpen && (
+							<div className="chat-heading-brand">
+								<svg
+									className="brand-sparkle"
+									width="18"
+									height="18"
+									viewBox="0 0 24 24"
+									fill="currentColor"
+									aria-hidden="true"
+								>
+									<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+								</svg>
+								<span className="brand-name">qevu</span>
+							</div>
+						)}
+						<h2 id="chat-heading" className="sr-only">
+							Chat
+						</h2>
+					</div>
+					<div className="chat-heading-right">
+						<label>
+							<input
+								type="checkbox"
+								checked={temporary}
+								onChange={(event) => onToggleTemporary(event.target.checked)}
+							/>{" "}
+							<svg
+								width="14"
+								height="14"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+							</svg>
+							Temporary mode
+						</label>
+						{!sidebarOpen && onOpenSettings && (
+							<button
+								type="button"
+								className="header-settings-btn"
+								onClick={() =>
+									onOpenSettings(
+										availableUpdate
+											? "updates"
+											: needsModelSetup
+												? "models"
+												: "general",
+									)
+								}
+							>
+								Settings
+							</button>
+						)}
+					</div>
+				</div>
+				{temporary && (
+					<p className="chat-temp-banner">
+						Temporary conversations are kept only for this session.
+					</p>
+				)}
+				{conversation ? (
+					<ConversationView
+						key={conversation.id}
+						temporary={temporary}
+						conversation={conversation}
+						refreshTitles={refresh}
+						selectedProjectId={selectedProjectId}
+						selectedProjectName={selectedProjectName}
+						needsModelSetup={needsModelSetup}
+						onOpenSettings={onOpenSettings}
+						onOpenCitation={onOpenCitation}
+					/>
+				) : (
+					!loading &&
+					!error && (
+						<div className="chat-empty-state">
+							<h4>No active conversation</h4>
+							<p>Start a new conversation to send a message.</p>
+							<button
+								type="button"
+								className="new-chat-btn"
+								disabled={creating || loading}
+								onClick={create}
+							>
+								New conversation
+							</button>
+						</div>
+					)
+				)}
+			</div>
 		</div>
 	);
 }
@@ -866,34 +1325,33 @@ function Conversations({
 export function Chat({
 	selectedProjectId = null,
 	selectedProjectName = null,
+	needsModelSetup = false,
+	availableUpdate = null,
+	onOpenSettings,
 	onOpenCitation,
 }: {
 	selectedProjectId?: string | null;
 	selectedProjectName?: string | null;
+	needsModelSetup?: boolean;
+	availableUpdate?: string | null;
+	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 } = {}) {
 	const [temporary, setTemporary] = useState(false);
+	const [sidebarOpen, setSidebarOpen] = useState(true);
 	return (
 		<section className="chat" aria-labelledby="chat-heading">
-			<div className="chat-heading">
-				<h2 id="chat-heading">Chat</h2>
-				<label>
-					<input
-						type="checkbox"
-						checked={temporary}
-						onChange={(event) => setTemporary(event.target.checked)}
-					/>{" "}
-					Temporary mode
-				</label>
-			</div>
-			{temporary && (
-				<p>Temporary conversations are kept only for this session.</p>
-			)}
 			<Conversations
 				key={String(temporary)}
 				temporary={temporary}
+				onToggleTemporary={setTemporary}
+				sidebarOpen={sidebarOpen}
+				onToggleSidebar={setSidebarOpen}
 				selectedProjectId={selectedProjectId}
 				selectedProjectName={selectedProjectName}
+				needsModelSetup={needsModelSetup}
+				availableUpdate={availableUpdate}
+				onOpenSettings={onOpenSettings}
 				onOpenCitation={onOpenCitation}
 			/>
 		</section>

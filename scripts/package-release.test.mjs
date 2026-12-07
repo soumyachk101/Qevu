@@ -78,6 +78,8 @@ test("taggedArtifactName distinguishes unsigned and signed filenames", () => {
 });
 
 test("packages macOS unsigned bundle, generates checksums, and rejects signed channel without Developer ID", async (t) => {
+  const pkg = JSON.parse(await readFile(join(repoRoot, "apps", "desktop", "package.json"), "utf8"));
+  const ver = pkg.version;
   const root = await mkdtemp(join(tmpdir(), "qevu-pkg-mac-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bundleDir = join(root, "release", "bundle");
@@ -92,7 +94,7 @@ test("packages macOS unsigned bundle, generates checksums, and rejects signed ch
   );
   await copyNoticesFixture(join(appDir, "Contents", "Resources", "notices"));
   await mkdir(join(bundleDir, "dmg"), { recursive: true });
-  await writeFile(join(bundleDir, "dmg", "Qevu_0.1.0_aarch64.dmg"), "dmg fixture bytes");
+  await writeFile(join(bundleDir, "dmg", `Qevu_${ver}_aarch64.dmg`), "dmg fixture bytes");
 
   const fakeRun = async (cmd, args) => {
     if (cmd === "/usr/bin/codesign" && args[0] === "-dv") {
@@ -122,15 +124,15 @@ test("packages macOS unsigned bundle, generates checksums, and rejects signed ch
   assert.equal(metadata.notarizationStatus, "not_notarized");
   assert.equal(metadata.bundledWeights, false);
   const names = metadata.artifacts.map((entry) => entry.name);
-  assert.ok(names.includes("Qevu_0.1.0_aarch64-unsigned.dmg"));
-  assert.ok(names.includes("Qevu_0.1.0_aarch64-unsigned.app.tar.gz"));
+  assert.ok(names.includes(`Qevu_${ver}_aarch64-unsigned.dmg`));
+  assert.ok(names.includes(`Qevu_${ver}_aarch64-unsigned.app.tar.gz`));
   assert.ok(names.includes("THIRD_PARTY_NOTICES.md"));
   assert.ok(names.includes("LICENSE-llama"));
   const verified = await verifyChecksums(outDir);
   assert.ok(verified.some((entry) => entry.name === "RELEASE_METADATA.json"));
 
   // Tampering fails verification
-  await writeFile(join(outDir, "Qevu_0.1.0_aarch64-unsigned.dmg"), "tampered");
+  await writeFile(join(outDir, `Qevu_${ver}_aarch64-unsigned.dmg`), "tampered");
   await assert.rejects(verifyChecksums(outDir), /Checksum mismatch/);
 
   // Signed channel rejects ad-hoc/unsigned bundle
