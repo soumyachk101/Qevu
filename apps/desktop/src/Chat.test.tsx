@@ -540,3 +540,102 @@ it("creates branches, exports with plaintext warning, and deletes child branches
 	expect(container.textContent).not.toContain("Alt prompt");
 	expect(container.textContent).toContain("Root answer");
 });
+
+it("applies starter prompts to the composer, renders checkpoint jumps, and copies replies", async () => {
+	history = [
+		{ id: "m1", ordinal: 1, role: "user", content: "One", state: null },
+		{
+			id: "m2",
+			ordinal: 2,
+			role: "assistant",
+			content: "Copyable answer",
+			state: "completed",
+		},
+		{ id: "m3", ordinal: 3, role: "user", content: "Three", state: null },
+		{
+			id: "m4",
+			ordinal: 4,
+			role: "assistant",
+			content: "Four",
+			state: "completed",
+		},
+	];
+	let starterMode = true;
+	native.mockImplementation(async (name, args) => {
+		const input = (args ?? {}) as Record<string, unknown>;
+		switch (name) {
+			case "chat_list":
+				return input.temporary ? [] : [{ id: "saved", title: "Fixture chat" }];
+			case "chat_history":
+				return starterMode
+					? []
+					: history.filter((r) => r.ordinal > Number(input.afterOrdinal));
+			case "branch_list":
+				return [];
+			default:
+				throw new Error(`Unexpected fixture command ${name}`);
+		}
+	});
+
+	const writeText = vi.fn().mockResolvedValue(undefined);
+	const originalClipboard = Object.getOwnPropertyDescriptor(
+		navigator,
+		"clipboard",
+	);
+	Object.defineProperty(navigator, "clipboard", {
+		configurable: true,
+		value: { writeText },
+	});
+	try {
+		await act(async () => root.render(<Chat />));
+		const starter = container.querySelector(
+			".starter-prompt-btn",
+		) as HTMLButtonElement | null;
+		expect(starter).not.toBeNull();
+		await act(async () => starter?.click());
+		const composer = container.querySelector(
+			"#chat-message",
+		) as HTMLTextAreaElement | null;
+		expect(composer?.value).toBe(starter?.textContent ?? "");
+
+		starterMode = false;
+		await act(async () => root.render(<Chat key="loaded" />));
+		const timelineDots = container.querySelectorAll(
+			".timeline-rail .timeline-dot-btn",
+		);
+		expect(timelineDots).toHaveLength(2);
+		expect(timelineDots[0]?.textContent).toBe("");
+		expect(timelineDots[0]?.getAttribute("aria-label")).toBe(
+			"Jump to prompt 1: One",
+		);
+		expect(timelineDots[1]?.getAttribute("aria-current")).toBe("step");
+
+		await act(async () => {
+			(timelineDots[0] as HTMLButtonElement).focus();
+		});
+		expect(container.querySelector(".timeline-tooltip")?.textContent).toBe(
+			"One",
+		);
+
+		const firstTurn = container.querySelector("#message-1") as HTMLElement;
+		const scrollIntoView = vi.fn();
+		firstTurn.scrollIntoView = scrollIntoView;
+		await act(async () => (timelineDots[0] as HTMLButtonElement).click());
+		expect(timelineDots[0]?.getAttribute("aria-current")).toBe("step");
+		expect(scrollIntoView).toHaveBeenCalledWith({
+			behavior: "smooth",
+			block: "start",
+		});
+
+		const copyBtn = control("Copy reply");
+		await act(async () => copyBtn.click());
+		expect(writeText).toHaveBeenCalledWith("Copyable answer");
+		expect(copyBtn.textContent).toBe("Copied");
+	} finally {
+		if (originalClipboard) {
+			Object.defineProperty(navigator, "clipboard", originalClipboard);
+		} else {
+			delete (navigator as unknown as Record<string, unknown>).clipboard;
+		}
+	}
+});

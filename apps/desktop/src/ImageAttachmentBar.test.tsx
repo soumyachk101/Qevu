@@ -83,6 +83,9 @@ it("renders preview metadata and remove control when vision is qualified", async
 	);
 	const buttons = Array.from(container.querySelectorAll("button"));
 	expect(buttons[0]?.disabled).toBe(false);
+	expect(
+		buttons[0]?.querySelector(".attach-file-icon svg path"),
+	).not.toBeNull();
 	await act(async () => buttons[0]?.click());
 	expect(onAttach).toHaveBeenCalledTimes(1);
 	expect(container.textContent).toContain("64×32 PNG (metadata stripped)");

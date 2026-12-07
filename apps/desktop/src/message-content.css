@@ -26,9 +26,11 @@
 }
 
 .message-code {
-	margin-block: 0.65rem;
-	border: 1px solid var(--secondary);
-	border-radius: 0.45rem;
+	margin-block: 0.75rem;
+	border: 0;
+	border-radius: 0.85rem;
+	overflow: hidden;
+	background: var(--bg-shell);
 }
 
 .message-code-tools {
@@ -36,9 +38,10 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.6rem;
-	padding: 0.4rem 0.65rem;
-	border-block-end: 1px solid var(--secondary);
-	font-size: 0.875rem;
+	padding: 0.45rem 0.85rem;
+	border-block-end: 1px solid var(--divider);
+	font-size: 0.8125rem;
+	color: var(--secondary);
 }
 
 .message-code-tools button {

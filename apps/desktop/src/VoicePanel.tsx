@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useCallback, useEffect, useState } from "react";
+import { AudioLinesIcon } from "./AudioLinesIcon";
 import {
 	cancelVoiceRecording,
 	getVoiceCapabilities,
@@ -117,11 +118,13 @@ export function VoicePanel() {
 			<div className="voice-controls">
 				{!recording ? (
 					<button type="button" disabled={!sttReady} onClick={handleStart}>
+						<AudioLinesIcon size={16} />
 						Start voice input
 					</button>
 				) : (
 					<>
 						<button type="button" onClick={handleStop}>
+							<AudioLinesIcon size={16} active />
 							Stop and preview
 						</button>
 						<button type="button" onClick={handleCancel}>

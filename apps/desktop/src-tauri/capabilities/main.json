@@ -6,6 +6,9 @@
   ],
   "permissions": [
     "allow-app-info",
+    "allow-app-update-check",
+    "allow-app-update-install",
+    "allow-app-restart",
     "allow-chat-new",
     "allow-chat-list",
     "allow-chat-history",

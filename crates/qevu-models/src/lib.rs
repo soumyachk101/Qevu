@@ -5,6 +5,7 @@
 
 mod network;
 mod store;
+pub mod updates;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

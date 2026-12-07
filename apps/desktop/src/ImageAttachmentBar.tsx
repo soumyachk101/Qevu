@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useEffect, useRef } from "react";
+import { AttachFileIcon, type AttachFileIconHandle } from "./AttachFileIcon";
 import type { StagedImageInfo, VisionCapabilities } from "./lib/ipc/media";
 
 function CanvasPreview({ image }: { image: StagedImageInfo }) {
@@ -48,17 +49,32 @@ export function ImageAttachmentBar({
 	onRemove: (attachmentId: string) => void;
 }) {
 	const supported = Boolean(capabilities?.runtimeVisionReady);
+	const iconRef = useRef<AttachFileIconHandle>(null);
 	return (
 		<div className="image-attachments">
 			<button
 				type="button"
+				className="attach-file-btn"
+				aria-label="Attach PNG image"
+				title={
+					supported
+						? "Attach PNG image"
+						: (capabilities?.reason ?? "Attach PNG image")
+				}
 				disabled={disabled || !supported}
 				onClick={onAttach}
+				onMouseEnter={() => {
+					if (!disabled && supported) iconRef.current?.startAnimation();
+				}}
+				onMouseLeave={() => iconRef.current?.stopAnimation()}
 			>
-				Attach PNG image
+				<AttachFileIcon ref={iconRef} size={18} aria-hidden="true" />
+				<span>Attach</span>
 			</button>
 			{capabilities && !supported && capabilities.reason && (
-				<span role="note">{capabilities.reason}</span>
+				<span role="note" className="sr-only">
+					{capabilities.reason}
+				</span>
 			)}
 			{error && <p role="alert">{error}</p>}
 			{attachments.length > 0 && (

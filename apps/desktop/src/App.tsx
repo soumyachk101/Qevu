@@ -1,21 +1,17 @@
 /**
- * [INPUT]: Chat, model inventory, appearance preference and Rust metadata drive the desktop shell.
- * [OUTPUT]: App opens model setup on first launch and keeps appearance and chat accessible.
- * [POS]: Root desktop view. Setup and metadata stay available during chat recovery.
+ * [INPUT]: Chat workspace, SettingsPage, local model/update status, and Rust host metadata.
+ * [OUTPUT]: Root desktop shell switching cleanly between the primary Gemini-style Chat workspace and dedicated Settings page.
+ * [POS]: Top-level desktop view controller; preserves active chat drafts and model/update transfers across view transitions.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AppearanceSettings } from "./AppearanceSettings";
-import { BackupPanel } from "./BackupPanel";
+import { useCallback, useEffect, useState } from "react";
 import { Chat } from "./Chat";
 import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
 import type { VerifiedCitation } from "./lib/ipc/chat";
 import type { Project } from "./lib/ipc/projects";
-import { ModelManager, type TextModelStatus } from "./ModelManager";
-import { type CitationTarget, Projects } from "./Projects";
-import { ToolsPanel } from "./ToolsPanel";
-import { VoicePanel } from "./VoicePanel";
-import { WebPanel } from "./WebPanel";
+import type { TextModelStatus } from "./ModelManager";
+import type { CitationTarget } from "./Projects";
+import { SettingsPage, type SettingsSection } from "./SettingsPage";
 
 type State =
 	| { kind: "loading" }
@@ -23,23 +19,25 @@ type State =
 	| { kind: "error" };
 
 export function App() {
-	const setup = useRef<HTMLDetailsElement>(null);
-	const setupSeen = useRef(false);
-	const guideSetup = useCallback((status: TextModelStatus) => {
-		if (setupSeen.current || !setup.current) return;
-		setupSeen.current = true;
-		if (status !== "ready" && status !== "busy") setup.current.open = true;
-	}, []);
 	const [state, setState] = useState<State>({ kind: "loading" });
+	const [view, setView] = useState<"chat" | "settings">("chat");
+	const [settingsSection, setSettingsSection] =
+		useState<SettingsSection>("general");
+	const [textModelStatus, setTextModelStatus] =
+		useState<TextModelStatus | null>(null);
+	const [availableUpdate, setAvailableUpdate] = useState<string | null>(null);
 	const [workspaceRevision, setWorkspaceRevision] = useState(0);
 	const [selectedProject, setSelectedProject] = useState<Project | null>(null);
 	const [citationTarget, setCitationTarget] = useState<CitationTarget | null>(
 		null,
 	);
-	const projectsPanel = useRef<HTMLDetailsElement>(null);
+
+	const openSettings = useCallback((section: SettingsSection = "general") => {
+		setSettingsSection(section);
+		setView("settings");
+	}, []);
 
 	const openCitation = useCallback((citation: VerifiedCitation) => {
-		if (projectsPanel.current) projectsPanel.current.open = true;
 		setCitationTarget({
 			projectId: citation.projectId,
 			documentId: citation.documentId,
@@ -47,6 +45,8 @@ export function App() {
 			lineStart: citation.lineStart,
 			lineEnd: citation.lineEnd,
 		});
+		setSettingsSection("projects");
+		setView("settings");
 	}, []);
 
 	useEffect(() => {
@@ -69,66 +69,52 @@ export function App() {
 		setState({ kind: "loading" });
 	}
 
+	const needsModelSetup =
+		textModelStatus !== null &&
+		textModelStatus !== "ready" &&
+		textModelStatus !== "busy";
+
 	return (
-		<main>
-			<header className="app-heading">
-				<h1>qevu</h1>
-				<AppearanceSettings />
-			</header>
-			<Chat
-				key={workspaceRevision}
-				selectedProjectId={selectedProject?.id ?? null}
-				selectedProjectName={selectedProject?.name ?? null}
-				onOpenCitation={openCitation}
-			/>
-			<details
-				ref={setup}
-				className="model-settings"
-				onToggle={() => {
-					setupSeen.current = true;
-				}}
-			>
-				<summary>Local models</summary>
-				<ModelManager onTextStatus={guideSetup} />
-			</details>
-			<details ref={projectsPanel} className="model-settings">
-				<summary>Projects &amp; sources</summary>
-				<Projects
-					selectedProjectId={selectedProject?.id ?? null}
-					onSelectProject={setSelectedProject}
-					citationTarget={citationTarget}
-					onClearCitationTarget={() => setCitationTarget(null)}
-				/>
-			</details>
-			<details className="tools-settings">
-				<summary>Local tools</summary>
-				<ToolsPanel />
-			</details>
-			<details className="backup-panel">
-				<summary>Backup &amp; recovery</summary>
-				<BackupPanel
-					onRestored={() => setWorkspaceRevision((value) => value + 1)}
-				/>
-			</details>
-			<details className="voice-panel">
-				<summary>Voice (offline)</summary>
-				<VoicePanel />
-			</details>
-			<details className="web-panel">
-				<summary>Web retrieval</summary>
-				<WebPanel />
-			</details>
-			<output>
-				{state.kind === "loading" && "Reading desktop version…"}
-				{state.kind === "ready" &&
-					`${state.info.productName} ${state.info.version} · ${state.info.platform} (${state.info.arch})`}
-				{state.kind === "error" && "Couldn’t read the desktop version."}
-			</output>
-			{state.kind === "error" && (
-				<button type="button" onClick={retry}>
-					Try again
-				</button>
+		<main className="app-shell">
+			{state.kind === "error" && view === "chat" && (
+				<div className="host-error-banner" role="alert">
+					<span>Couldn’t read the desktop version.</span>
+					<button type="button" onClick={retry}>
+						Try again
+					</button>
+				</div>
 			)}
+			<div
+				className={
+					view === "chat" ? "workspace-chat" : "workspace-chat is-hidden"
+				}
+				aria-hidden={view !== "chat"}
+			>
+				<Chat
+					key={workspaceRevision}
+					selectedProjectId={selectedProject?.id ?? null}
+					selectedProjectName={selectedProject?.name ?? null}
+					needsModelSetup={needsModelSetup}
+					availableUpdate={availableUpdate}
+					onOpenSettings={openSettings}
+					onOpenCitation={openCitation}
+				/>
+			</div>
+			<SettingsPage
+				visible={view === "settings"}
+				activeSection={settingsSection}
+				onSelectSection={setSettingsSection}
+				onClose={() => setView("chat")}
+				hostState={state}
+				onRetryHost={retry}
+				onTextModelStatus={setTextModelStatus}
+				onUpdateFound={setAvailableUpdate}
+				selectedProjectId={selectedProject?.id ?? null}
+				onSelectProject={setSelectedProject}
+				citationTarget={citationTarget}
+				onClearCitationTarget={() => setCitationTarget(null)}
+				onWorkspaceRestored={() => setWorkspaceRevision((value) => value + 1)}
+			/>
 		</main>
 	);
 }
