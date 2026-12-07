@@ -119,6 +119,12 @@ function CitationLinks({
 	);
 }
 
+function summarizeTurnPreview(content: string): string {
+	const normalized = content.replace(/\s+/g, " ").trim();
+	if (!normalized) return "Prompt";
+	return normalized.length > 56 ? `${normalized.slice(0, 55)}…` : normalized;
+}
+
 function ConversationView({
 	temporary,
 	conversation,
@@ -166,9 +172,17 @@ function ConversationView({
 	const run = useRef<Run | null>(null);
 	const historyVersion = useRef(0);
 	const transcript = useRef<HTMLElement>(null);
+	const timelineRef = useRef<HTMLElement>(null);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const nearBottom = useRef(true);
 	const [showScrollBottom, setShowScrollBottom] = useState(false);
+	const [activeTurnOrdinal, setActiveTurnOrdinal] = useState<number | null>(
+		null,
+	);
+	const [hoveredDot, setHoveredDot] = useState<{
+		preview: string;
+		top: number;
+	} | null>(null);
 	const [copiedOrdinal, setCopiedOrdinal] = useState<number | null>(null);
 	const [voiceRecording, setVoiceRecording] = useState(false);
 	const voiceIconRef = useRef<AudioLinesIconHandle>(null);
@@ -284,8 +298,26 @@ function ConversationView({
 	useEffect(() => {
 		if (!live && messages.length === 0) return;
 		const element = transcript.current;
-		if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
+		if (element && nearBottom.current) {
+			element.scrollTop = element.scrollHeight;
+			setActiveTurnOrdinal(null);
+		}
 	}, [messages, live]);
+
+	const timelineTurns = messages.filter((message) => message.role === "user");
+	const showTimeline = timelineTurns.length >= 2;
+	const resolvedActiveOrdinal =
+		activeTurnOrdinal !== null &&
+		timelineTurns.some((turn) => turn.ordinal === activeTurnOrdinal)
+			? activeTurnOrdinal
+			: (timelineTurns[timelineTurns.length - 1]?.ordinal ?? null);
+
+	function openDotPreview(target: HTMLButtonElement, preview: string) {
+		const nav = timelineRef.current;
+		const top =
+			target.offsetTop - (nav?.scrollTop ?? 0) + target.offsetHeight / 2;
+		setHoveredDot({ preview, top });
+	}
 
 	async function send(text: string) {
 		if (run.current || loading || historyError || !text.trim()) return;
@@ -570,31 +602,13 @@ function ConversationView({
 				</section>
 			)}
 			<div className="transcript-stage">
-				{messages.length >= 4 && (
-					<nav className="checkpoint-rail" aria-label="Message checkpoints">
-						<span>Jump to turn:</span>
-						{messages.map((message) => (
-							<button
-								key={message.ordinal}
-								type="button"
-								className="checkpoint-chip"
-								aria-label={`Jump to message ${message.ordinal}`}
-								onClick={() => {
-									document
-										.getElementById(`message-${message.ordinal}`)
-										?.scrollIntoView({ behavior: "smooth", block: "start" });
-								}}
-							>
-								#{message.ordinal}
-							</button>
-						))}
-					</nav>
-				)}
 				<section
 					className={
 						!messages.length && !live && !historyError
 							? "transcript transcript-empty"
-							: "transcript"
+							: showTimeline
+								? "transcript transcript-has-timeline"
+								: "transcript"
 					}
 					ref={transcript}
 					// biome-ignore lint/a11y/noNoninteractiveTabindex: Allow keyboard scrolling inside the transcript.
@@ -608,6 +622,33 @@ function ConversationView({
 						setShowScrollBottom(
 							!atBottom && box.scrollHeight > box.clientHeight + 48,
 						);
+						if (showTimeline && box.scrollHeight > box.clientHeight + 16) {
+							if (atBottom) {
+								const latestOrdinal =
+									timelineTurns[timelineTurns.length - 1]?.ordinal ?? null;
+								setActiveTurnOrdinal((prev) =>
+									prev === latestOrdinal ? prev : latestOrdinal,
+								);
+							} else {
+								const threshold =
+									box.getBoundingClientRect().top + box.clientHeight * 0.35;
+								let current = timelineTurns[0]?.ordinal ?? null;
+								for (const turn of timelineTurns) {
+									const target = document.getElementById(
+										`message-${turn.ordinal}`,
+									);
+									if (
+										target &&
+										target.getBoundingClientRect().top <= threshold
+									) {
+										current = turn.ordinal;
+									}
+								}
+								setActiveTurnOrdinal((prev) =>
+									prev === current ? prev : current,
+								);
+							}
+						}
 					}}
 				>
 					<div className="transcript-inner">
@@ -774,6 +815,63 @@ function ConversationView({
 						)}
 					</div>
 				</section>
+				{showTimeline && (
+					<aside className="timeline-shell" aria-label="Conversation turns">
+						<nav
+							className="timeline-rail"
+							ref={timelineRef}
+							aria-label="Conversation timeline"
+						>
+							{timelineTurns.map((turn, index) => {
+								const preview = summarizeTurnPreview(turn.content);
+								const isActive = turn.ordinal === resolvedActiveOrdinal;
+								return (
+									<button
+										key={turn.ordinal}
+										type="button"
+										className={
+											isActive
+												? "timeline-dot-btn is-active"
+												: "timeline-dot-btn"
+										}
+										aria-label={`Jump to prompt ${index + 1}: ${preview}`}
+										aria-current={isActive ? "step" : undefined}
+										onMouseEnter={(event) =>
+											openDotPreview(event.currentTarget, preview)
+										}
+										onMouseLeave={() => setHoveredDot(null)}
+										onFocus={(event) =>
+											openDotPreview(event.currentTarget, preview)
+										}
+										onBlur={() => setHoveredDot(null)}
+										onClick={() => {
+											setActiveTurnOrdinal(turn.ordinal);
+											document
+												.getElementById(`message-${turn.ordinal}`)
+												?.scrollIntoView?.({
+													behavior: "smooth",
+													block: "start",
+												});
+										}}
+									>
+										<span className="timeline-dot" aria-hidden="true" />
+									</button>
+								);
+							})}
+						</nav>
+						{hoveredDot && (
+							<div
+								className="timeline-tooltip"
+								style={{ top: `${hoveredDot.top}px` }}
+								aria-hidden="true"
+							>
+								<span className="timeline-tooltip-text">
+									{hoveredDot.preview}
+								</span>
+							</div>
+						)}
+					</aside>
+				)}
 				{showScrollBottom && (
 					<button
 						type="button"

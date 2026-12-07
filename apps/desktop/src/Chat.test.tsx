@@ -600,12 +600,32 @@ it("applies starter prompts to the composer, renders checkpoint jumps, and copie
 
 		starterMode = false;
 		await act(async () => root.render(<Chat key="loaded" />));
-		const checkpoints = container.querySelectorAll(".checkpoint-rail button");
-		expect(checkpoints).toHaveLength(4);
-		expect(checkpoints[0]?.getAttribute("aria-label")).toBe(
-			"Jump to message 1",
+		const timelineDots = container.querySelectorAll(
+			".timeline-rail .timeline-dot-btn",
 		);
-		expect(checkpoints[0]?.textContent).toBe("#1");
+		expect(timelineDots).toHaveLength(2);
+		expect(timelineDots[0]?.textContent).toBe("");
+		expect(timelineDots[0]?.getAttribute("aria-label")).toBe(
+			"Jump to prompt 1: One",
+		);
+		expect(timelineDots[1]?.getAttribute("aria-current")).toBe("step");
+
+		await act(async () => {
+			(timelineDots[0] as HTMLButtonElement).focus();
+		});
+		expect(container.querySelector(".timeline-tooltip")?.textContent).toBe(
+			"One",
+		);
+
+		const firstTurn = container.querySelector("#message-1") as HTMLElement;
+		const scrollIntoView = vi.fn();
+		firstTurn.scrollIntoView = scrollIntoView;
+		await act(async () => (timelineDots[0] as HTMLButtonElement).click());
+		expect(timelineDots[0]?.getAttribute("aria-current")).toBe("step");
+		expect(scrollIntoView).toHaveBeenCalledWith({
+			behavior: "smooth",
+			block: "start",
+		});
 
 		const copyBtn = control("Copy reply");
 		await act(async () => copyBtn.click());
