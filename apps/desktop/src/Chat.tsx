@@ -128,6 +128,7 @@ function summarizeTurnPreview(content: string): string {
 function ConversationView({
 	temporary,
 	conversation,
+	active,
 	refreshTitles,
 	selectedProjectId,
 	selectedProjectName,
@@ -137,6 +138,7 @@ function ConversationView({
 }: {
 	temporary: boolean;
 	conversation: Conversation;
+	active: boolean;
 	refreshTitles: () => void;
 	selectedProjectId: string | null;
 	selectedProjectName: string | null;
@@ -271,18 +273,23 @@ function ConversationView({
 	}, [loadBranches]);
 
 	useEffect(() => {
-		if (phase !== "idle") return;
-		let active = true;
-		visionCapabilities().then(
-			(caps) => {
-				if (active) setVision(caps);
-			},
-			() => {},
-		);
-		return () => {
-			active = false;
+		if (phase !== "idle" || !active) return;
+		let mounted = true;
+		const refreshVision = () => {
+			visionCapabilities().then(
+				(caps) => {
+					if (mounted) setVision(caps);
+				},
+				() => {},
+			);
 		};
-	}, [phase]);
+		refreshVision();
+		window.addEventListener("focus", refreshVision);
+		return () => {
+			mounted = false;
+			window.removeEventListener("focus", refreshVision);
+		};
+	}, [phase, active]);
 
 	useEffect(() => {
 		void loadHistory();
@@ -956,6 +963,9 @@ function ConversationView({
 								);
 								void discardPreparedImage(attachmentId).catch(() => {});
 							}}
+							onOpenSetup={
+								onOpenSettings ? () => onOpenSettings("models") : undefined
+							}
 						/>
 						<div className="chat-actions">
 							{!busy && retry && (!draft || draft === retry) && (
@@ -990,7 +1000,7 @@ function ConversationView({
 								title={
 									voiceRecording
 										? "Stop and insert offline voice transcript"
-										: "Offline mic & audio mode"
+										: "Offline voice dictation (click to open Voice settings when not configured)"
 								}
 								disabled={busy || loading || historyError}
 								onMouseEnter={() => voiceIconRef.current?.startAnimation()}
@@ -1064,6 +1074,7 @@ function ConversationView({
 }
 
 function Conversations({
+	active,
 	temporary,
 	onToggleTemporary,
 	sidebarOpen,
@@ -1075,6 +1086,7 @@ function Conversations({
 	onOpenSettings,
 	onOpenCitation,
 }: {
+	active: boolean;
 	temporary: boolean;
 	onToggleTemporary: (value: boolean) => void;
 	sidebarOpen: boolean;
@@ -1391,6 +1403,7 @@ function Conversations({
 						key={conversation.id}
 						temporary={temporary}
 						conversation={conversation}
+						active={active}
 						refreshTitles={refresh}
 						selectedProjectId={selectedProjectId}
 						selectedProjectName={selectedProjectName}
@@ -1421,6 +1434,7 @@ function Conversations({
 }
 
 export function Chat({
+	active = true,
 	selectedProjectId = null,
 	selectedProjectName = null,
 	needsModelSetup = false,
@@ -1428,6 +1442,7 @@ export function Chat({
 	onOpenSettings,
 	onOpenCitation,
 }: {
+	active?: boolean;
 	selectedProjectId?: string | null;
 	selectedProjectName?: string | null;
 	needsModelSetup?: boolean;
@@ -1441,6 +1456,7 @@ export function Chat({
 		<section className="chat" aria-labelledby="chat-heading">
 			<Conversations
 				key={String(temporary)}
+				active={active}
 				temporary={temporary}
 				onToggleTemporary={setTemporary}
 				sidebarOpen={sidebarOpen}

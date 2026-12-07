@@ -92,3 +92,33 @@ it("renders preview metadata and remove control when vision is qualified", async
 	await act(async () => buttons[1]?.click());
 	expect(onRemove).toHaveBeenCalledWith("img-1");
 });
+
+it("offers one-click Vision setup navigation when projector is missing", async () => {
+	const onAttach = vi.fn();
+	const onRemove = vi.fn();
+	const onOpenSetup = vi.fn();
+	await act(async () =>
+		root.render(
+			<ImageAttachmentBar
+				capabilities={{
+					projectorInstalled: false,
+					runtimeVisionReady: false,
+					reason:
+						"Optional Vision projector (gemma-4-E2B-it-mmproj.gguf) is not installed.",
+				}}
+				attachments={[]}
+				disabled={false}
+				error=""
+				onAttach={onAttach}
+				onRemove={onRemove}
+				onOpenSetup={onOpenSetup}
+			/>,
+		),
+	);
+	const setupBtn = container.querySelector(
+		".attach-setup-btn",
+	) as HTMLButtonElement | null;
+	expect(setupBtn?.textContent).toBe("Set up Vision");
+	await act(async () => setupBtn?.click());
+	expect(onOpenSetup).toHaveBeenCalledTimes(1);
+});

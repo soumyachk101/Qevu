@@ -92,6 +92,7 @@ export function App() {
 			>
 				<Chat
 					key={workspaceRevision}
+					active={view === "chat"}
 					selectedProjectId={selectedProject?.id ?? null}
 					selectedProjectName={selectedProject?.name ?? null}
 					needsModelSetup={needsModelSetup}
