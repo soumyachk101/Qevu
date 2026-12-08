@@ -215,7 +215,7 @@ export function SettingsPage({
 	onWorkspaceRestored: () => void;
 }) {
 	const currentVersion =
-		hostState.kind === "ready" ? hostState.info.version : "0.2.0";
+		hostState.kind === "ready" ? hostState.info.version : "0.2.1";
 
 	return (
 		<section

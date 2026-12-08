@@ -3,13 +3,160 @@
 //! [POS]: Disables voice input/output whenever no qualified local offline STT/TTS runtime is installed.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
-use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 const MAX_TTS_TEXT_CHARS: usize = 2000;
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VoiceLiveStatus {
+    pub(crate) recording: bool,
+    pub(crate) level: u8,
+    pub(crate) partial_transcript: String,
+    pub(crate) error: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+mod native_macos {
+    use super::VoiceLiveStatus;
+    use std::ffi::{c_char, CStr, CString};
+
+    extern "C" {
+        fn qevu_macos_on_device_stt_available() -> bool;
+        fn qevu_macos_local_tts_available() -> bool;
+        fn qevu_macos_start_dictation(err_buf: *mut c_char, err_cap: usize) -> i32;
+        fn qevu_macos_poll_dictation(
+            out_level: *mut i32,
+            text_buf: *mut c_char,
+            text_cap: usize,
+            err_buf: *mut c_char,
+            err_cap: usize,
+        ) -> bool;
+        fn qevu_macos_stop_dictation(
+            out_buf: *mut c_char,
+            out_cap: usize,
+            err_buf: *mut c_char,
+            err_cap: usize,
+        ) -> i32;
+        fn qevu_macos_cancel_dictation();
+        fn qevu_macos_speak_text(
+            utf8_text: *const c_char,
+            err_buf: *mut c_char,
+            err_cap: usize,
+        ) -> i32;
+    }
+
+    fn read_c_buf(buf: &[u8]) -> String {
+        CStr::from_bytes_until_nul(buf)
+            .ok()
+            .and_then(|s| s.to_str().ok())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_owned()
+    }
+
+    pub(crate) fn on_device_stt_available() -> bool {
+        unsafe { qevu_macos_on_device_stt_available() }
+    }
+
+    pub(crate) fn local_tts_available() -> bool {
+        unsafe { qevu_macos_local_tts_available() }
+    }
+
+    pub(crate) fn start_dictation() -> Result<(), String> {
+        let mut err = [0u8; 512];
+        let rc = unsafe { qevu_macos_start_dictation(err.as_mut_ptr().cast(), err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            let msg = read_c_buf(&err);
+            Err(if msg.is_empty() {
+                "Could not start on-device voice dictation.".into()
+            } else {
+                msg
+            })
+        }
+    }
+
+    pub(crate) fn poll_dictation() -> VoiceLiveStatus {
+        let mut level: i32 = 0;
+        let mut text = vec![0u8; 8192];
+        let mut err = [0u8; 512];
+        let recording = unsafe {
+            qevu_macos_poll_dictation(
+                &mut level,
+                text.as_mut_ptr().cast(),
+                text.len(),
+                err.as_mut_ptr().cast(),
+                err.len(),
+            )
+        };
+        let partial_transcript = read_c_buf(&text);
+        let err_msg = read_c_buf(&err);
+        text.fill(0);
+        err.fill(0);
+        VoiceLiveStatus {
+            recording,
+            level: level.clamp(0, 100) as u8,
+            partial_transcript,
+            error: if err_msg.is_empty() {
+                None
+            } else {
+                Some(err_msg)
+            },
+        }
+    }
+
+    pub(crate) fn stop_dictation() -> Result<String, String> {
+        let mut out = vec![0u8; 16384];
+        let mut err = [0u8; 512];
+        let rc = unsafe {
+            qevu_macos_stop_dictation(
+                out.as_mut_ptr().cast(),
+                out.len(),
+                err.as_mut_ptr().cast(),
+                err.len(),
+            )
+        };
+        let text = read_c_buf(&out);
+        let msg = read_c_buf(&err);
+        out.fill(0);
+        err.fill(0);
+        if rc == 0 {
+            Ok(text)
+        } else {
+            Err(if msg.is_empty() {
+                "Could not stop voice dictation.".into()
+            } else {
+                msg
+            })
+        }
+    }
+
+    pub(crate) fn cancel_dictation() {
+        unsafe { qevu_macos_cancel_dictation() };
+    }
+
+    pub(crate) fn speak_text(text: &str) -> Result<(), String> {
+        let cstr = CString::new(text).map_err(|_| "Invalid voice text".to_owned())?;
+        let mut err = [0u8; 512];
+        let rc =
+            unsafe { qevu_macos_speak_text(cstr.as_ptr(), err.as_mut_ptr().cast(), err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            let msg = read_c_buf(&err);
+            Err(if msg.is_empty() {
+                "Offline voice synthesis unavailable.".into()
+            } else {
+                msg
+            })
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -28,9 +175,11 @@ pub(crate) enum RecordingPhase {
     Recording,
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) trait OfflineVoiceAdapter {
     fn transcribe_pcm(&self, pcm_mono: &[i16], sample_rate_hz: u32)
         -> Result<String, &'static str>;
+    #[cfg_attr(target_os = "macos", expect(dead_code))]
     fn synthesize_pcm(&self, text: &str) -> Result<Vec<u8>, &'static str>;
 }
 
@@ -103,6 +252,7 @@ impl VoiceSession {
         Ok(())
     }
 
+    #[cfg(any(not(target_os = "macos"), test))]
     pub(crate) fn stop_and_transcribe(
         &self,
         adapter: &dyn OfflineVoiceAdapter,
@@ -126,8 +276,10 @@ impl VoiceSession {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 struct UnprovisionedLocalVoiceAdapter;
 
+#[cfg(not(target_os = "macos"))]
 impl OfflineVoiceAdapter for UnprovisionedLocalVoiceAdapter {
     fn transcribe_pcm(
         &self,
@@ -142,6 +294,7 @@ impl OfflineVoiceAdapter for UnprovisionedLocalVoiceAdapter {
     }
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn detect_local_capabilities(voice_dir: &Path, recording: bool) -> VoiceCapabilities {
     let manifest = voice_dir.join("voice-engine.json");
     let has_qualified_local_bundle = manifest.is_file();
@@ -232,6 +385,31 @@ pub(crate) fn parse_offline_wav_pcm(raw: &[u8]) -> Result<(u32, Vec<i16>), &'sta
     Ok((rate, mono))
 }
 
+pub(crate) fn detect_runtime_capabilities(_voice_dir: &Path, recording: bool) -> VoiceCapabilities {
+    #[cfg(target_os = "macos")]
+    {
+        let stt_available = native_macos::on_device_stt_available();
+        let tts_available = native_macos::local_tts_available();
+        let reason = if !stt_available {
+            "Apple Silicon on-device dictation is unavailable in your current locale. Enable Dictation in macOS System Settings; cloud speech APIs remain blocked.".into()
+        } else {
+            String::new()
+        };
+        VoiceCapabilities {
+            stt_available,
+            tts_available,
+            cloud_fallback_blocked: true,
+            always_listening: false,
+            recording,
+            reason,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        detect_local_capabilities(_voice_dir, recording)
+    }
+}
+
 #[tauri::command]
 pub(crate) fn voice_capabilities(
     app: AppHandle,
@@ -242,7 +420,11 @@ pub(crate) fn voice_capabilities(
         .app_local_data_dir()
         .map_err(|_| "Voice directory unavailable")?
         .join("voice");
-    Ok(detect_local_capabilities(&dir, state.is_recording()))
+    #[cfg(target_os = "macos")]
+    let recording = state.is_recording() || native_macos::poll_dictation().recording;
+    #[cfg(not(target_os = "macos"))]
+    let recording = state.is_recording();
+    Ok(detect_runtime_capabilities(&dir, recording))
 }
 
 #[tauri::command]
@@ -256,28 +438,77 @@ pub(crate) async fn voice_start_recording(
         .app_local_data_dir()
         .map_err(|_| "Voice directory unavailable")?
         .join("voice");
-    let caps = detect_local_capabilities(&dir, state.is_recording());
+    let caps = detect_runtime_capabilities(&dir, state.is_recording());
     if !caps.stt_available {
         return Err(caps.reason);
     }
-    let answer = AsyncMessageDialog::new()
-        .set_parent(&window)
-        .set_title("Allow microphone input?")
-        .set_description("Record voice temporarily in memory for offline transcription. Qevu never saves audio files or sends audio to cloud services.")
-        .set_buttons(MessageButtons::YesNo)
-        .show()
-        .await;
-    state.start_volatile_capture(&caps, answer == MessageDialogResult::Yes)
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window;
+        state.start_volatile_capture(&caps, true)?;
+        let started = tauri::async_runtime::spawn_blocking(native_macos::start_dictation)
+            .await
+            .map_err(|_| "Voice dictation worker failed".to_owned())?;
+        if let Err(err) = started {
+            let _ = state.cancel();
+            return Err(err);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let answer = rfd::AsyncMessageDialog::new()
+            .set_parent(&window)
+            .set_title("Allow microphone input?")
+            .set_description("Record voice temporarily in memory for offline transcription. Qevu never saves audio files or sends audio to cloud services.")
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            .await;
+        state.start_volatile_capture(&caps, answer == rfd::MessageDialogResult::Yes)
+    }
 }
 
 #[tauri::command]
-pub(crate) fn voice_stop_recording(state: State<'_, VoiceSession>) -> Result<String, String> {
-    let adapter = UnprovisionedLocalVoiceAdapter;
-    state.stop_and_transcribe(&adapter)
+pub(crate) fn voice_live_status(state: State<'_, VoiceSession>) -> Result<VoiceLiveStatus, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = native_macos::poll_dictation();
+        if !status.recording && status.error.is_some() && state.is_recording() {
+            let _ = state.cancel();
+        }
+        Ok(status)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(VoiceLiveStatus {
+            recording: state.is_recording(),
+            level: 0,
+            partial_transcript: String::new(),
+            error: None,
+        })
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn voice_stop_recording(state: State<'_, VoiceSession>) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = state.cancel();
+        tauri::async_runtime::spawn_blocking(native_macos::stop_dictation)
+            .await
+            .map_err(|_| "Voice stop worker failed".to_owned())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let adapter = UnprovisionedLocalVoiceAdapter;
+        state.stop_and_transcribe(&adapter)
+    }
 }
 
 #[tauri::command]
 pub(crate) fn voice_cancel_recording(state: State<'_, VoiceSession>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    native_macos::cancel_dictation();
     state.cancel()
 }
 
@@ -291,14 +522,21 @@ pub(crate) fn voice_speak_text(app: AppHandle, text: String) -> Result<(), Strin
         .app_local_data_dir()
         .map_err(|_| "Voice directory unavailable")?
         .join("voice");
-    let caps = detect_local_capabilities(&dir, false);
+    let caps = detect_runtime_capabilities(&dir, false);
     if !caps.tts_available {
         return Err(caps.reason);
     }
-    UnprovisionedLocalVoiceAdapter
-        .synthesize_pcm(&text)
-        .map(|_| ())
-        .map_err(str::to_owned)
+    #[cfg(target_os = "macos")]
+    {
+        native_macos::speak_text(&text)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        UnprovisionedLocalVoiceAdapter
+            .synthesize_pcm(&text)
+            .map(|_| ())
+            .map_err(str::to_owned)
+    }
 }
 
 #[cfg(test)]

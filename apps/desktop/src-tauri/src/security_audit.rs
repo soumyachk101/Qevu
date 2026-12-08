@@ -146,6 +146,7 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
         "allow-tools-execute",
         "allow-voice-capabilities",
         "allow-voice-start-recording",
+        "allow-voice-live-status",
         "allow-voice-stop-recording",
         "allow-voice-cancel-recording",
         "allow-voice-speak-text",

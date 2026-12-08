@@ -15,8 +15,19 @@ export interface VoiceCapabilities {
 	reason: string;
 }
 
+export interface VoiceLiveStatus {
+	recording: boolean;
+	level: number;
+	partialTranscript: string;
+	error: string | null;
+}
+
 export function getVoiceCapabilities() {
 	return invoke<VoiceCapabilities>("voice_capabilities");
+}
+
+export function getVoiceLiveStatus() {
+	return invoke<VoiceLiveStatus>("voice_live_status");
 }
 
 export function startVoiceRecording() {
