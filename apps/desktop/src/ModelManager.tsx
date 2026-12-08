@@ -162,7 +162,24 @@ function Artifact({
 	const disabled = inventoryFailed || status.kind === "busy";
 	return (
 		<section className="artifact" aria-labelledby={`model-${role}`}>
-			<h3 id={`model-${role}`}>{title}</h3>
+			<div className="artifact-head">
+				<h3 id={`model-${role}`}>{title}</h3>
+				<output
+					className={
+						inventoryFailed ||
+						status.kind === "corrupt" ||
+						status.kind === "partial"
+							? "model-status-pill is-warning"
+							: status.kind === "ready"
+								? "model-status-pill is-ready"
+								: "model-status-pill"
+					}
+				>
+					{activity ??
+						(inventoryFailed ? "Status unavailable" : statusLabel(model))}
+					{message && ` · ${message}`}
+				</output>
+			</div>
 			{role === "text" && !action && !inventoryFailed && (
 				<p className="model-setup-guidance">{textGuidance[status.kind]}</p>
 			)}
@@ -171,16 +188,20 @@ function Artifact({
 					The projector is for image input. You can skip it for text chat.
 				</p>
 			)}
-			<p className="filename">{model.name}</p>
-			<p>
-				Expected size {size(model.bytes)} ({model.bytes.toLocaleString()} bytes){" "}
-				· License {model.license}
-			</p>
-			<output>
-				{activity ??
-					(inventoryFailed ? "Status unavailable" : statusLabel(model))}
-				{message && ` · ${message}`}
-			</output>
+			<div className="artifact-meta">
+				<span className="filename">{model.name}</span>
+				<span className="artifact-meta-sep" aria-hidden="true">
+					·
+				</span>
+				<span>
+					Expected size {size(model.bytes)} ({model.bytes.toLocaleString()}{" "}
+					bytes)
+				</span>
+				<span className="artifact-meta-sep" aria-hidden="true">
+					·
+				</span>
+				<span>License {model.license}</span>
+			</div>
 			{progress && (
 				<div className="transfer">
 					<progress
@@ -200,6 +221,7 @@ function Artifact({
 							<>
 								<button
 									type="button"
+									className="btn-primary"
 									disabled={disabled}
 									onClick={() => start("download")}
 								>

@@ -30,10 +30,11 @@
 	inline-size: 100%;
 	font: inherit;
 	color: var(--text);
-	background: var(--surface);
-	border: 1px solid var(--secondary);
-	border-radius: 0.4rem;
-	padding: 0.45rem;
+	background: var(--surface-subtle);
+	border: 1px solid var(--border-subtle);
+	border-radius: 0.625rem;
+	padding: 0.48rem 0.65rem;
+	transition: border-color 140ms var(--ease-out);
 }
 
 .memory-controls textarea {
