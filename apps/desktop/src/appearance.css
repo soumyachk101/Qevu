@@ -20,12 +20,17 @@
 	--composer-border: rgba(11, 87, 208, 0.12);
 	--sidebar-edge: rgba(17, 24, 39, 0.07);
 	--greeting-end: #2563eb;
+	--sparkle-secondary: #60a5fa;
+	--focus-ring: rgba(11, 87, 208, 0.16);
+	--voice-glow: rgba(11, 87, 208, 0.12);
 	--aura: rgba(11, 87, 208, 0.055);
 	--error-text: #b91c1c;
 	--selection: #d3e3fd;
 	--selection-text: #041e49;
 	--shadow-composer:
 		0 4px 20px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04);
+	--shadow-card:
+		0 2px 10px rgba(15, 23, 42, 0.035), 0 1px 2px rgba(15, 23, 42, 0.03);
 	--timeline-dot: rgba(31, 31, 31, 0.16);
 	--timeline-dot-hover: rgba(31, 31, 31, 0.45);
 	--timeline-dot-active: rgba(31, 31, 31, 0.74);
@@ -49,12 +54,16 @@
 	--composer-border: rgba(255, 255, 255, 0.09);
 	--sidebar-edge: rgba(255, 255, 255, 0.06);
 	--greeting-end: #e3e3e3;
+	--sparkle-secondary: #6ea8fe;
+	--focus-ring: rgba(168, 199, 250, 0.2);
+	--voice-glow: rgba(168, 199, 250, 0.14);
 	--aura: rgba(122, 166, 255, 0.09);
 	--error-text: #fca5a5;
 	--selection: #004a77;
 	--selection-text: #c2e7ff;
 	--shadow-composer:
 		0 10px 30px rgba(0, 0, 0, 0.42), 0 1px 4px rgba(0, 0, 0, 0.28);
+	--shadow-card: 0 2px 12px rgba(0, 0, 0, 0.2);
 	--timeline-dot: rgba(255, 255, 255, 0.17);
 	--timeline-dot-hover: rgba(255, 255, 255, 0.5);
 	--timeline-dot-active: rgba(236, 239, 244, 0.8);

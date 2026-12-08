@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
+	type CSSProperties,
 	lazy,
 	Suspense,
 	useCallback,
@@ -43,7 +44,9 @@ import {
 	visionCapabilities,
 } from "./lib/ipc/media";
 import {
+	cancelVoiceRecording,
 	getVoiceCapabilities,
+	getVoiceLiveStatus,
 	startVoiceRecording,
 	stopVoiceRecording,
 } from "./lib/ipc/voice";
@@ -61,6 +64,19 @@ function AssistantText({
 	text: string;
 	streaming?: boolean;
 }) {
+	if (streaming && !text) {
+		return (
+			<div
+				className="typing-dots"
+				role="status"
+				aria-label="Generating response"
+			>
+				<span className="typing-dot" />
+				<span className="typing-dot" />
+				<span className="typing-dot" />
+			</div>
+		);
+	}
 	return (
 		<Suspense fallback={<p>{text}</p>}>
 			<Markdown text={text} streaming={streaming} />
@@ -187,43 +203,109 @@ function ConversationView({
 	} | null>(null);
 	const [copiedOrdinal, setCopiedOrdinal] = useState<number | null>(null);
 	const [voiceRecording, setVoiceRecording] = useState(false);
+	const [voiceStarting, setVoiceStarting] = useState(false);
+	const [voiceLevel, setVoiceLevel] = useState(0);
+	const [voicePartial, setVoicePartial] = useState("");
+	const [voiceError, setVoiceError] = useState("");
 	const voiceIconRef = useRef<AudioLinesIconHandle>(null);
+	const voiceActiveRef = useRef(false);
+	voiceActiveRef.current = voiceRecording;
 	const id = conversation.id;
+
+	useEffect(() => {
+		return () => {
+			if (voiceActiveRef.current) {
+				void cancelVoiceRecording().catch(() => {});
+			}
+		};
+	}, []);
+
+	useEffect(() => {
+		if (!voiceRecording) return;
+		let cancelled = false;
+		const timer = window.setInterval(() => {
+			void getVoiceLiveStatus()
+				.then((liveState) => {
+					if (cancelled) return;
+					setVoiceLevel(liveState.level);
+					if (liveState.partialTranscript) {
+						setVoicePartial(liveState.partialTranscript);
+					}
+					if (!liveState.recording && liveState.error) {
+						setVoiceRecording(false);
+						setVoiceLevel(0);
+						setVoiceError(liveState.error);
+					}
+				})
+				.catch(() => {});
+		}, 120);
+		return () => {
+			cancelled = true;
+			window.clearInterval(timer);
+		};
+	}, [voiceRecording]);
+
+	const cancelAudioMode = useCallback(async () => {
+		setVoiceRecording(false);
+		setVoiceStarting(false);
+		setVoiceLevel(0);
+		setVoicePartial("");
+		setVoiceError("");
+		await cancelVoiceRecording().catch(() => {});
+	}, []);
 
 	async function toggleAudioMode() {
 		setNotice("");
+		setVoiceError("");
+		if (voiceStarting) return;
 		if (voiceRecording) {
 			try {
 				const text = await stopVoiceRecording();
+				const spoken = text.trim() || voicePartial.trim();
 				setVoiceRecording(false);
-				if (text.trim()) {
-					setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text));
+				setVoiceLevel(0);
+				setVoicePartial("");
+				if (spoken) {
+					setDraft((prev) => (prev.trim() ? `${prev} ${spoken}` : spoken));
 					composerInput.current?.focus();
 				}
-			} catch {
+			} catch (err) {
 				setVoiceRecording(false);
-				setNotice("Couldn’t transcribe offline audio.");
+				setVoiceLevel(0);
+				setVoicePartial("");
+				setVoiceError(
+					typeof err === "string"
+						? err
+						: err instanceof Error
+							? err.message
+							: "Couldn’t transcribe offline audio.",
+				);
 			}
 			return;
 		}
+		setVoiceStarting(true);
+		setVoicePartial("");
+		setVoiceLevel(0);
 		try {
 			const caps = await getVoiceCapabilities();
-			if (caps.sttAvailable) {
-				await startVoiceRecording();
-				setVoiceRecording(true);
+			if (!caps.sttAvailable) {
+				setVoiceError(
+					caps.reason || "On-device voice dictation is unavailable.",
+				);
 				return;
 			}
-			if (onOpenSettings) {
-				onOpenSettings("voice");
-			} else {
-				setNotice(caps.reason || "Offline voice input unavailable.");
-			}
-		} catch {
-			if (onOpenSettings) {
-				onOpenSettings("voice");
-			} else {
-				setNotice("Offline voice input unavailable.");
-			}
+			await startVoiceRecording();
+			setVoiceRecording(true);
+		} catch (err) {
+			setVoiceError(
+				typeof err === "string"
+					? err
+					: err instanceof Error
+						? err.message
+						: "Offline voice input unavailable.",
+			);
+		} finally {
+			setVoiceStarting(false);
 		}
 	}
 
@@ -451,18 +533,20 @@ function ConversationView({
 
 	useEffect(() => {
 		function keydown(event: KeyboardEvent) {
-			if (
-				event.key === "Escape" &&
-				!event.isComposing &&
-				phase === "streaming"
-			) {
+			if (event.key !== "Escape" || event.isComposing) return;
+			if (voiceRecording) {
+				event.preventDefault();
+				void cancelAudioMode();
+				return;
+			}
+			if (phase === "streaming") {
 				event.preventDefault();
 				void stop();
 			}
 		}
 		window.addEventListener("keydown", keydown);
 		return () => window.removeEventListener("keydown", keydown);
-	}, [phase, stop]);
+	}, [phase, stop, voiceRecording, cancelAudioMode]);
 
 	const last = messages.at(-1);
 	const previous = messages.at(-2);
@@ -733,10 +817,10 @@ function ConversationView({
 									</div>
 									<p>{live.input}</p>
 								</article>
-								<article className="message message-assistant">
+								<article className="message message-assistant is-streaming">
 									<div className="message-header">
 										<svg
-											className="assistant-sparkle"
+											className="assistant-sparkle is-thinking"
 											width="18"
 											height="18"
 											viewBox="0 0 24 24"
@@ -764,16 +848,28 @@ function ConversationView({
 									<>
 										<span className="chat-hero-badge">On-Device AI</span>
 										<div className="chat-empty-heading">
-											<svg
-												className="assistant-sparkle"
-												width="28"
-												height="28"
-												viewBox="0 0 24 24"
-												fill="currentColor"
-												aria-hidden="true"
-											>
-												<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
-											</svg>
+											<span className="qevu-emblem" aria-hidden="true">
+												<svg
+													className="assistant-sparkle emblem-main"
+													width="28"
+													height="28"
+													viewBox="0 0 24 24"
+													fill="currentColor"
+													aria-hidden="true"
+												>
+													<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+												</svg>
+												<svg
+													className="emblem-glint"
+													width="13"
+													height="13"
+													viewBox="0 0 24 24"
+													fill="currentColor"
+													aria-hidden="true"
+												>
+													<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
+												</svg>
+											</span>
 											<h4>Hello, ready when you are</h4>
 										</div>
 										<p>
@@ -931,6 +1027,81 @@ function ConversationView({
 							}
 						}}
 					/>
+					{voiceStarting && (
+						<div className="voice-live-bar is-starting" role="status">
+							<div className="voice-live-left">
+								<span className="voice-live-dot" aria-hidden="true" />
+								<span className="voice-live-text">
+									Starting on-device microphone…
+								</span>
+							</div>
+						</div>
+					)}
+					{voiceRecording && (
+						<div className="voice-live-bar" role="status" aria-live="polite">
+							<div className="voice-live-left">
+								<span className="voice-live-dot" aria-hidden="true" />
+								<div
+									className="voice-eq-bars"
+									style={
+										{
+											"--voice-level": `${Math.max(14, voiceLevel)}%`,
+										} as CSSProperties
+									}
+									aria-hidden="true"
+								>
+									<span className="voice-eq-bar" />
+									<span className="voice-eq-bar" />
+									<span className="voice-eq-bar" />
+									<span className="voice-eq-bar" />
+									<span className="voice-eq-bar" />
+								</div>
+								<span className="voice-live-text">
+									{voicePartial || "Listening on device…"}
+								</span>
+							</div>
+							<div className="voice-live-actions">
+								<button
+									type="button"
+									className="voice-cancel-btn"
+									onClick={() => void cancelAudioMode()}
+								>
+									Cancel
+								</button>
+								<button
+									type="button"
+									className="voice-done-btn"
+									onClick={() => void toggleAudioMode()}
+								>
+									Done
+								</button>
+							</div>
+						</div>
+					)}
+					{voiceError && !voiceRecording && (
+						<div className="voice-error-bar" role="alert">
+							<span>{voiceError}</span>
+							<div className="voice-live-actions">
+								{onOpenSettings && (
+									<button
+										type="button"
+										className="voice-cancel-btn"
+										onClick={() => onOpenSettings("voice")}
+									>
+										Voice settings
+									</button>
+								)}
+								<button
+									type="button"
+									className="voice-cancel-btn"
+									aria-label="Dismiss voice notice"
+									onClick={() => setVoiceError("")}
+								>
+									Dismiss
+								</button>
+							</div>
+						</div>
+					)}
 					<div className="composer-footer">
 						<small id="chat-shortcuts" className="sr-only">
 							Enter to send · Shift+Enter for a new line · Escape to stop
@@ -999,10 +1170,10 @@ function ConversationView({
 								aria-pressed={voiceRecording}
 								title={
 									voiceRecording
-										? "Stop and insert offline voice transcript"
-										: "Offline voice dictation (click to open Voice settings when not configured)"
+										? "Finish dictation and insert into prompt"
+										: "Start on-device voice dictation"
 								}
-								disabled={busy || loading || historyError}
+								disabled={busy || loading || historyError || voiceStarting}
 								onMouseEnter={() => voiceIconRef.current?.startAnimation()}
 								onMouseLeave={() => voiceIconRef.current?.stopAnimation()}
 								onClick={() => void toggleAudioMode()}
@@ -1083,6 +1254,8 @@ function Conversations({
 	selectedProjectName,
 	needsModelSetup,
 	availableUpdate,
+	updateBusy,
+	onUpdateAndRestart,
 	onOpenSettings,
 	onOpenCitation,
 }: {
@@ -1095,6 +1268,8 @@ function Conversations({
 	selectedProjectName: string | null;
 	needsModelSetup: boolean;
 	availableUpdate: string | null;
+	updateBusy: boolean;
+	onUpdateAndRestart?: () => void;
 	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 }) {
@@ -1293,7 +1468,9 @@ function Conversations({
 								</svg>
 								<span>Settings</span>
 								{availableUpdate ? (
-									<span className="sidebar-setup-badge">Update</span>
+									<span className="sidebar-setup-badge">
+										v{availableUpdate}
+									</span>
 								) : (
 									needsModelSetup && (
 										<span className="sidebar-setup-badge">Setup</span>
@@ -1353,6 +1530,37 @@ function Conversations({
 						</h2>
 					</div>
 					<div className="chat-heading-right">
+						{availableUpdate && onUpdateAndRestart && (
+							<button
+								type="button"
+								className="header-update-btn"
+								disabled={updateBusy}
+								title={`Download, verify SHA-256, and restart into Qevu v${availableUpdate}`}
+								onClick={onUpdateAndRestart}
+							>
+								<svg
+									width="14"
+									height="14"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="2.2"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									aria-hidden="true"
+								>
+									<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+									<path d="M3 3v5h5" />
+									<path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+									<path d="M16 16h5v5" />
+								</svg>
+								<span>
+									{updateBusy
+										? "Updating…"
+										: `Update & Restart · v${availableUpdate}`}
+								</span>
+							</button>
+						)}
 						<label>
 							<input
 								type="checkbox"
@@ -1439,6 +1647,8 @@ export function Chat({
 	selectedProjectName = null,
 	needsModelSetup = false,
 	availableUpdate = null,
+	updateBusy = false,
+	onUpdateAndRestart,
 	onOpenSettings,
 	onOpenCitation,
 }: {
@@ -1447,6 +1657,8 @@ export function Chat({
 	selectedProjectName?: string | null;
 	needsModelSetup?: boolean;
 	availableUpdate?: string | null;
+	updateBusy?: boolean;
+	onUpdateAndRestart?: () => void;
 	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 } = {}) {
@@ -1465,6 +1677,8 @@ export function Chat({
 				selectedProjectName={selectedProjectName}
 				needsModelSetup={needsModelSetup}
 				availableUpdate={availableUpdate}
+				updateBusy={updateBusy}
+				onUpdateAndRestart={onUpdateAndRestart}
 				onOpenSettings={onOpenSettings}
 				onOpenCitation={onOpenCitation}
 			/>

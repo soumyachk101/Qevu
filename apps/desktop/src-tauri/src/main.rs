@@ -116,6 +116,7 @@ fn main() {
             tools::tools_execute,
             voice::voice_capabilities,
             voice::voice_start_recording,
+            voice::voice_live_status,
             voice::voice_stop_recording,
             voice::voice_cancel_recording,
             voice::voice_speak_text,

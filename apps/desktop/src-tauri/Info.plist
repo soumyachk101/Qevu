@@ -6,5 +6,9 @@
   <string>AppIcon</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.3</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Qevu records voice temporarily in memory for strictly on-device push-to-talk dictation without uploading audio to the cloud.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Qevu uses strictly on-device Speech Recognition on your Mac to transcribe dictated prompts locally without cloud upload.</string>
 </dict>
 </plist>

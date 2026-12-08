@@ -1,7 +1,7 @@
 /**
- * [INPUT]: Host version string and explicit user actions for update check, verified download, and app restart.
- * [OUTPUT]: Meaningful GitHub release updater UI with SHA-256 verification status and one-click Qevu restart.
- * [POS]: Mounted in SettingsPage -> Updates & restart; keeps external GitHub checks strictly opt-in.
+ * [INPUT]: Host version string, optional shared updater state, and auto-detect/restart callbacks.
+ * [OUTPUT]: Clean Settings updater UI with auto-detect preference and single-click Update & Restart button.
+ * [POS]: Mounted in SettingsPage -> Updates & restart; keeps downloads SHA-256 verified before install.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useState } from "react";
@@ -15,41 +15,82 @@ import {
 
 export function UpdatesPanel({
 	currentVersion,
+	checkResult: controlledCheck,
+	installResult: controlledInstall,
+	checking: controlledChecking,
+	updating: controlledUpdating,
+	restarting: controlledRestarting,
+	notice: controlledNotice,
+	error: controlledError,
+	autoCheck = true,
+	onToggleAutoCheck,
+	onCheckUpdates,
+	onUpdateAndRestart,
+	onRestart,
 	onUpdateFound,
 }: {
 	currentVersion: string;
+	checkResult?: UpdateCheckResult | null;
+	installResult?: UpdateInstallResult | null;
+	checking?: boolean;
+	updating?: boolean;
+	restarting?: boolean;
+	notice?: string;
+	error?: string;
+	autoCheck?: boolean;
+	onToggleAutoCheck?: (enabled: boolean) => void;
+	onCheckUpdates?: () => Promise<void> | void;
+	onUpdateAndRestart?: () => Promise<void> | void;
+	onRestart?: () => Promise<void> | void;
 	onUpdateFound?: (version: string | null) => void;
 }) {
-	const [checking, setChecking] = useState(false);
-	const [installing, setInstalling] = useState(false);
-	const [restarting, setRestarting] = useState(false);
-	const [checkResult, setCheckResult] = useState<UpdateCheckResult | null>(
+	const [localChecking, setLocalChecking] = useState(false);
+	const [localUpdating, setLocalUpdating] = useState(false);
+	const [localRestarting, setLocalRestarting] = useState(false);
+	const [localCheck, setLocalCheck] = useState<UpdateCheckResult | null>(null);
+	const [localInstall, setLocalInstall] = useState<UpdateInstallResult | null>(
 		null,
 	);
-	const [installResult, setInstallResult] =
-		useState<UpdateInstallResult | null>(null);
-	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
+	const [localError, setLocalError] = useState("");
+	const [localNotice, setLocalNotice] = useState("");
+
+	const checkResult =
+		controlledCheck !== undefined ? controlledCheck : localCheck;
+	const installResult =
+		controlledInstall !== undefined ? controlledInstall : localInstall;
+	const checking =
+		controlledChecking !== undefined ? controlledChecking : localChecking;
+	const updating =
+		controlledUpdating !== undefined ? controlledUpdating : localUpdating;
+	const restarting =
+		controlledRestarting !== undefined ? controlledRestarting : localRestarting;
+	const notice =
+		controlledNotice !== undefined ? controlledNotice : localNotice;
+	const error = controlledError !== undefined ? controlledError : localError;
 
 	async function handleCheck() {
-		if (checking || installing || restarting) return;
-		setChecking(true);
-		setError("");
-		setNotice("");
-		setInstallResult(null);
+		if (onCheckUpdates) {
+			await onCheckUpdates();
+			return;
+		}
+		if (localChecking || localUpdating || localRestarting) return;
+		setLocalChecking(true);
+		setLocalError("");
+		setLocalNotice("");
+		setLocalInstall(null);
 		try {
 			const res = await checkAppUpdates();
-			setCheckResult(res);
+			setLocalCheck(res);
 			onUpdateFound?.(res.updateAvailable ? res.latestVersion : null);
 			if (!res.updateAvailable) {
-				setNotice(
+				setLocalNotice(
 					res.tag
 						? `You are up to date on Qevu v${res.currentVersion}.`
 						: "No published GitHub releases were found yet.",
 				);
 			}
 		} catch (err) {
-			setError(
+			setLocalError(
 				err instanceof Error
 					? err.message
 					: typeof err === "string"
@@ -57,24 +98,35 @@ export function UpdatesPanel({
 						: "Couldn’t check for updates.",
 			);
 		} finally {
-			setChecking(false);
+			setLocalChecking(false);
 		}
 	}
 
-	async function handleInstall() {
-		if (!checkResult?.asset || installing || restarting) return;
-		setInstalling(true);
-		setError("");
-		setNotice("");
+	async function handleUpdateAndRestart() {
+		if (onUpdateAndRestart) {
+			await onUpdateAndRestart();
+			return;
+		}
+		if (!checkResult?.asset || localUpdating || localRestarting) return;
+		setLocalUpdating(true);
+		setLocalError("");
+		setLocalNotice("Downloading and verifying release…");
 		try {
 			const res = await installAppUpdate(
 				checkResult.latestVersion,
 				checkResult.asset,
 			);
-			setInstallResult(res);
-			setNotice(res.message);
+			setLocalInstall(res);
+			if (res.requiresRestart) {
+				setLocalRestarting(true);
+				setLocalNotice(`Installed v${res.version}. Restarting Qevu cleanly…`);
+				await restartApp();
+			} else {
+				setLocalNotice(res.message);
+			}
 		} catch (err) {
-			setError(
+			setLocalRestarting(false);
+			setLocalError(
 				err instanceof Error
 					? err.message
 					: typeof err === "string"
@@ -82,20 +134,24 @@ export function UpdatesPanel({
 						: "Verified update download failed.",
 			);
 		} finally {
-			setInstalling(false);
+			setLocalUpdating(false);
 		}
 	}
 
 	async function handleRestart() {
-		if (restarting) return;
-		setRestarting(true);
-		setError("");
+		if (onRestart) {
+			await onRestart();
+			return;
+		}
+		if (localRestarting) return;
+		setLocalRestarting(true);
+		setLocalError("");
 		try {
-			setNotice("Restarting Qevu cleanly…");
+			setLocalNotice("Restarting Qevu cleanly…");
 			await restartApp();
 		} catch (err) {
-			setRestarting(false);
-			setError(
+			setLocalRestarting(false);
+			setLocalError(
 				err instanceof Error
 					? err.message
 					: typeof err === "string"
@@ -105,36 +161,63 @@ export function UpdatesPanel({
 		}
 	}
 
-	const busy = checking || installing || restarting;
+	const busy = checking || updating || restarting;
 
 	return (
 		<section className="updates-panel" aria-label="App updates and restart">
 			<div className="updates-status-row">
-				<div>
-					<h4>Installed version</h4>
+				<div className="updates-version-block">
+					<div className="updates-version-heading">
+						<h4>Qevu v{currentVersion}</h4>
+						<span
+							className={
+								checkResult?.updateAvailable
+									? "updates-status-pill is-available"
+									: "updates-status-pill"
+							}
+						>
+							{checking
+								? "Checking…"
+								: checkResult?.updateAvailable
+									? `v${checkResult.latestVersion} ready`
+									: "Up to date"}
+						</span>
+					</div>
 					<p>
-						Qevu v{currentVersion} (checks github.com/soumyachk101/Qevu only
-						when you ask)
+						Verified releases from <code>github.com/soumyachk101/Qevu</code>
 					</p>
 				</div>
 				<div className="updates-primary-actions">
 					<button
 						type="button"
-						className="btn-primary"
 						disabled={busy}
 						onClick={() => void handleCheck()}
 					>
-						{checking ? "Checking…" : "Check for updates"}
+						{checking ? "Checking…" : "Check now"}
 					</button>
 					<button
 						type="button"
 						disabled={busy}
 						onClick={() => void handleRestart()}
 					>
-						{restarting ? "Restarting…" : "Restart Qevu"}
+						{restarting ? "Restarting…" : "Restart"}
 					</button>
 				</div>
 			</div>
+
+			{onToggleAutoCheck && (
+				<label className="updates-auto-toggle">
+					<input
+						type="checkbox"
+						checked={autoCheck}
+						onChange={(event) => onToggleAutoCheck(event.target.checked)}
+					/>
+					<span>
+						Automatically detect new updates on launch (shows an Update button
+						in chat when ready)
+					</span>
+				</label>
+			)}
 
 			{notice && (
 				<p className="updates-notice" role="status">
@@ -161,9 +244,13 @@ export function UpdatesPanel({
 								type="button"
 								className="btn-primary"
 								disabled={busy}
-								onClick={() => void handleInstall()}
+								onClick={() => void handleUpdateAndRestart()}
 							>
-								{installing ? "Downloading & verifying…" : "Download & verify"}
+								{restarting
+									? "Restarting…"
+									: updating
+										? "Updating…"
+										: "Update & Restart"}
 							</button>
 						)}
 					</div>
@@ -185,23 +272,12 @@ export function UpdatesPanel({
 				</div>
 			)}
 
-			{installResult?.requiresRestart && (
+			{installResult && !installResult.requiresRestart && (
 				<div className="updates-restart-banner">
 					<div>
-						<strong>Update staged and verified</strong>
-						<p>
-							SHA-256 matched (<code>{installResult.sha256.slice(0, 12)}…</code>
-							). Restart Qevu to run v{installResult.version}.
-						</p>
+						<strong>Verified installer downloaded</strong>
+						<p>{installResult.message}</p>
 					</div>
-					<button
-						type="button"
-						className="btn-primary"
-						disabled={restarting}
-						onClick={() => void handleRestart()}
-					>
-						{restarting ? "Restarting…" : "Restart to finish update"}
-					</button>
 				</div>
 			)}
 		</section>

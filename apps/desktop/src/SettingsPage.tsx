@@ -193,6 +193,18 @@ export function SettingsPage({
 	hostState,
 	onRetryHost,
 	onTextModelStatus,
+	updateCheck = null,
+	installResult = null,
+	updateChecking = false,
+	updateInstalling = false,
+	updateRestarting = false,
+	updateNotice = "",
+	updateError = "",
+	autoCheckUpdates = true,
+	onToggleAutoCheck,
+	onCheckUpdates,
+	onUpdateAndRestart,
+	onRestart,
 	onUpdateFound,
 	selectedProjectId,
 	onSelectProject,
@@ -207,6 +219,18 @@ export function SettingsPage({
 	hostState: HostState;
 	onRetryHost: () => void;
 	onTextModelStatus: (status: TextModelStatus) => void;
+	updateCheck?: import("./lib/ipc/updates").UpdateCheckResult | null;
+	installResult?: import("./lib/ipc/updates").UpdateInstallResult | null;
+	updateChecking?: boolean;
+	updateInstalling?: boolean;
+	updateRestarting?: boolean;
+	updateNotice?: string;
+	updateError?: string;
+	autoCheckUpdates?: boolean;
+	onToggleAutoCheck?: (enabled: boolean) => void;
+	onCheckUpdates?: () => Promise<void> | void;
+	onUpdateAndRestart?: () => Promise<void> | void;
+	onRestart?: () => Promise<void> | void;
 	onUpdateFound?: (version: string | null) => void;
 	selectedProjectId: string | null;
 	onSelectProject: (project: Project | null) => void;
@@ -215,7 +239,8 @@ export function SettingsPage({
 	onWorkspaceRestored: () => void;
 }) {
 	const currentVersion =
-		hostState.kind === "ready" ? hostState.info.version : "0.2.0";
+		hostState.kind === "ready" ? hostState.info.version : "0.2.1";
+	const hasUpdate = Boolean(updateCheck?.updateAvailable);
 
 	return (
 		<section
@@ -265,12 +290,20 @@ export function SettingsPage({
 									>
 										{sectionIcon(section.id)}
 										<span>{section.label}</span>
+										{section.id === "updates" && hasUpdate && (
+											<span className="settings-nav-badge">
+												v{updateCheck?.latestVersion}
+											</span>
+										)}
 									</button>
 								))}
 							</div>
 						</div>
 					))}
 				</nav>
+				<div className="settings-nav-footer">
+					<span className="settings-version-tag">qevu v{currentVersion}</span>
+				</div>
 			</aside>
 			<div className="settings-main">
 				<div
@@ -281,12 +314,22 @@ export function SettingsPage({
 					}
 				>
 					<header className="settings-panel-header">
+						<span className="settings-panel-eyebrow">Workspace</span>
 						<h3>General</h3>
 						<p>
 							Theme preferences, on-device privacy guarantees, and desktop
 							runtime controls.
 						</p>
 					</header>
+					<div className="settings-general-pills">
+						<span className="settings-chip">100% On-Device</span>
+						<span className="settings-chip">Zero Telemetry</span>
+						<span className="settings-chip">
+							{hostState.kind === "ready"
+								? `${hostState.info.platform} (${hostState.info.arch})`
+								: "Desktop Native"}
+						</span>
+					</div>
 					<div className="settings-card">
 						<h4>Appearance</h4>
 						<p>Match macOS appearance or pin light and dark surfaces.</p>
@@ -310,7 +353,10 @@ export function SettingsPage({
 										Try again
 									</button>
 								)}
-								<button type="button" onClick={() => void restartApp()}>
+								<button
+									type="button"
+									onClick={() => void (onRestart ? onRestart() : restartApp())}
+								>
 									Restart app
 								</button>
 							</div>
@@ -334,6 +380,7 @@ export function SettingsPage({
 					}
 				>
 					<header className="settings-panel-header">
+						<span className="settings-panel-eyebrow">Workspace</span>
 						<h3>Local models</h3>
 						<p>
 							Manage pinned GGUF artifacts for offline chat and optional vision
@@ -348,6 +395,7 @@ export function SettingsPage({
 				{activeSection === "projects" && (
 					<div className="settings-panel">
 						<header className="settings-panel-header">
+							<span className="settings-panel-eyebrow">Workspace</span>
 							<h3>Projects &amp; sources</h3>
 							<p>
 								Index local documents for grounded replies with verified page
@@ -367,6 +415,7 @@ export function SettingsPage({
 				{activeSection === "tools" && (
 					<div className="settings-panel">
 						<header className="settings-panel-header">
+							<span className="settings-panel-eyebrow">Capabilities</span>
 							<h3>Tools &amp; permissions</h3>
 							<p>
 								Approve deterministic local tools and control individual
@@ -381,6 +430,7 @@ export function SettingsPage({
 				{activeSection === "voice" && (
 					<div className="settings-panel">
 						<header className="settings-panel-header">
+							<span className="settings-panel-eyebrow">Capabilities</span>
 							<h3>Voice (offline)</h3>
 							<p>
 								Push-to-talk local audio capture and speech synthesis with zero
@@ -395,6 +445,7 @@ export function SettingsPage({
 				{activeSection === "web" && (
 					<div className="settings-panel">
 						<header className="settings-panel-header">
+							<span className="settings-panel-eyebrow">Capabilities</span>
 							<h3>Web retrieval</h3>
 							<p>
 								Optional web search and sanitized URL reading. Off by default
@@ -409,6 +460,7 @@ export function SettingsPage({
 				{activeSection === "backup" && (
 					<div className="settings-panel">
 						<header className="settings-panel-header">
+							<span className="settings-panel-eyebrow">System</span>
 							<h3>Backup &amp; recovery</h3>
 							<p>
 								Export encrypted workspace archives (Argon2id +
@@ -423,15 +475,28 @@ export function SettingsPage({
 				{activeSection === "updates" && (
 					<div className="settings-panel">
 						<header className="settings-panel-header">
+							<span className="settings-panel-eyebrow">System</span>
 							<h3>Updates &amp; restart</h3>
 							<p>
-								Check GitHub Releases for newer verified builds, verify SHA-256
-								checksums, and restart cleanly.
+								Auto-detect new GitHub Releases, verify SHA-256 checksums, and
+								update and restart in one click.
 							</p>
 						</header>
 						<div className="settings-card">
 							<UpdatesPanel
 								currentVersion={currentVersion}
+								checkResult={updateCheck}
+								installResult={installResult}
+								checking={updateChecking}
+								updating={updateInstalling}
+								restarting={updateRestarting}
+								notice={updateNotice}
+								error={updateError}
+								autoCheck={autoCheckUpdates}
+								onToggleAutoCheck={onToggleAutoCheck}
+								onCheckUpdates={onCheckUpdates}
+								onUpdateAndRestart={onUpdateAndRestart}
+								onRestart={onRestart}
 								onUpdateFound={onUpdateFound}
 							/>
 						</div>

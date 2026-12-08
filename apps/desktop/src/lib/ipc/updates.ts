@@ -34,8 +34,10 @@ export interface UpdateInstallResult {
 	message: string;
 }
 
-export function checkAppUpdates() {
-	return invoke<UpdateCheckResult>("app_update_check");
+export function checkAppUpdates(silent = false) {
+	return silent
+		? invoke<UpdateCheckResult>("app_update_check", { silent: true })
+		: invoke<UpdateCheckResult>("app_update_check");
 }
 
 export function installAppUpdate(latestVersion: string, asset: ReleaseAsset) {

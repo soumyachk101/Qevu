@@ -639,3 +639,101 @@ it("applies starter prompts to the composer, renders checkpoint jumps, and copie
 		}
 	}
 });
+
+it("starts live voice dictation inline without redirecting and inserts transcript on Done", async () => {
+	const onOpenSettings = vi.fn();
+	native.mockImplementation(async (name, args) => {
+		const input = (args ?? {}) as Record<string, unknown>;
+		switch (name) {
+			case "chat_list":
+				return input.temporary ? [] : [{ id: "saved", title: "Fixture chat" }];
+			case "chat_history":
+				return [];
+			case "branch_list":
+				return [];
+			case "voice_capabilities":
+				return {
+					sttAvailable: true,
+					ttsAvailable: true,
+					cloudFallbackBlocked: true,
+					alwaysListening: false,
+					recording: false,
+					reason: "",
+				};
+			case "voice_start_recording":
+				return;
+			case "voice_live_status":
+				return {
+					recording: true,
+					level: 64,
+					partialTranscript: "Hello from my mic",
+					error: null,
+				};
+			case "voice_stop_recording":
+				return "Hello from my mic.";
+			default:
+				throw new Error(`Unexpected fixture command ${name}`);
+		}
+	});
+
+	await act(async () => root.render(<Chat onOpenSettings={onOpenSettings} />));
+	const micButton = container.querySelector(
+		".voice-mode-btn",
+	) as HTMLButtonElement | null;
+	expect(micButton).not.toBeNull();
+	await act(async () => micButton?.click());
+	expect(onOpenSettings).not.toHaveBeenCalled();
+	expect(container.querySelector(".voice-live-bar")).not.toBeNull();
+
+	const doneButton = container.querySelector(
+		".voice-done-btn",
+	) as HTMLButtonElement | null;
+	expect(doneButton?.textContent).toBe("Done");
+	await act(async () => doneButton?.click());
+
+	const composer = container.querySelector(
+		"#chat-message",
+	) as HTMLTextAreaElement | null;
+	expect(composer?.value).toBe("Hello from my mic.");
+	expect(onOpenSettings).not.toHaveBeenCalled();
+});
+
+it("shows inline voice notice instead of redirecting when dictation is unavailable", async () => {
+	const onOpenSettings = vi.fn();
+	native.mockImplementation(async (name, args) => {
+		const input = (args ?? {}) as Record<string, unknown>;
+		switch (name) {
+			case "chat_list":
+				return input.temporary ? [] : [{ id: "saved", title: "Fixture chat" }];
+			case "chat_history":
+				return [];
+			case "branch_list":
+				return [];
+			case "voice_capabilities":
+				return {
+					sttAvailable: false,
+					ttsAvailable: false,
+					cloudFallbackBlocked: true,
+					alwaysListening: false,
+					recording: false,
+					reason: "Enable on-device dictation in System Settings.",
+				};
+			default:
+				throw new Error(`Unexpected fixture command ${name}`);
+		}
+	});
+
+	await act(async () => root.render(<Chat onOpenSettings={onOpenSettings} />));
+	const micButton = container.querySelector(
+		".voice-mode-btn",
+	) as HTMLButtonElement | null;
+	await act(async () => micButton?.click());
+
+	expect(onOpenSettings).not.toHaveBeenCalled();
+	const errorBar = container.querySelector(".voice-error-bar");
+	expect(errorBar?.textContent).toContain(
+		"Enable on-device dictation in System Settings.",
+	);
+	await act(async () => control("Voice settings").click());
+	expect(onOpenSettings).toHaveBeenCalledWith("voice");
+});
