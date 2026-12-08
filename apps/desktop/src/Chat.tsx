@@ -1254,6 +1254,8 @@ function Conversations({
 	selectedProjectName,
 	needsModelSetup,
 	availableUpdate,
+	updateBusy,
+	onUpdateAndRestart,
 	onOpenSettings,
 	onOpenCitation,
 }: {
@@ -1266,6 +1268,8 @@ function Conversations({
 	selectedProjectName: string | null;
 	needsModelSetup: boolean;
 	availableUpdate: string | null;
+	updateBusy: boolean;
+	onUpdateAndRestart?: () => void;
 	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 }) {
@@ -1464,7 +1468,9 @@ function Conversations({
 								</svg>
 								<span>Settings</span>
 								{availableUpdate ? (
-									<span className="sidebar-setup-badge">Update</span>
+									<span className="sidebar-setup-badge">
+										v{availableUpdate}
+									</span>
 								) : (
 									needsModelSetup && (
 										<span className="sidebar-setup-badge">Setup</span>
@@ -1524,6 +1530,37 @@ function Conversations({
 						</h2>
 					</div>
 					<div className="chat-heading-right">
+						{availableUpdate && onUpdateAndRestart && (
+							<button
+								type="button"
+								className="header-update-btn"
+								disabled={updateBusy}
+								title={`Download, verify SHA-256, and restart into Qevu v${availableUpdate}`}
+								onClick={onUpdateAndRestart}
+							>
+								<svg
+									width="14"
+									height="14"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									strokeWidth="2.2"
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									aria-hidden="true"
+								>
+									<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+									<path d="M3 3v5h5" />
+									<path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+									<path d="M16 16h5v5" />
+								</svg>
+								<span>
+									{updateBusy
+										? "Updating…"
+										: `Update & Restart · v${availableUpdate}`}
+								</span>
+							</button>
+						)}
 						<label>
 							<input
 								type="checkbox"
@@ -1610,6 +1647,8 @@ export function Chat({
 	selectedProjectName = null,
 	needsModelSetup = false,
 	availableUpdate = null,
+	updateBusy = false,
+	onUpdateAndRestart,
 	onOpenSettings,
 	onOpenCitation,
 }: {
@@ -1618,6 +1657,8 @@ export function Chat({
 	selectedProjectName?: string | null;
 	needsModelSetup?: boolean;
 	availableUpdate?: string | null;
+	updateBusy?: boolean;
+	onUpdateAndRestart?: () => void;
 	onOpenSettings?: (section?: SettingsSection) => void;
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 } = {}) {
@@ -1636,6 +1677,8 @@ export function Chat({
 				selectedProjectName={selectedProjectName}
 				needsModelSetup={needsModelSetup}
 				availableUpdate={availableUpdate}
+				updateBusy={updateBusy}
+				onUpdateAndRestart={onUpdateAndRestart}
 				onOpenSettings={onOpenSettings}
 				onOpenCitation={onOpenCitation}
 			/>

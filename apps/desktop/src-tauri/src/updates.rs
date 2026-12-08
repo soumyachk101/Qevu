@@ -90,18 +90,21 @@ fn apply_macos_archive(
 pub(crate) async fn app_update_check(
     window: WebviewWindow,
     app: AppHandle,
+    silent: Option<bool>,
 ) -> Result<UpdateCheckResult, String> {
-    let allowed = AsyncMessageDialog::new()
-        .set_parent(&window)
-        .set_title("Check for Qevu updates?")
-        .set_description(format!(
-            "Connect to api.github.com to check latest release metadata for {GITHUB_REPO}?\n\nNo personal data or chat history is sent."
-        ))
-        .set_buttons(MessageButtons::YesNo)
-        .show()
-        .await;
-    if allowed != MessageDialogResult::Yes {
-        return Err("Update check cancelled.".into());
+    if !silent.unwrap_or(false) {
+        let allowed = AsyncMessageDialog::new()
+            .set_parent(&window)
+            .set_title("Check for Qevu updates?")
+            .set_description(format!(
+                "Connect to api.github.com to check latest release metadata for {GITHUB_REPO}?\n\nNo personal data or chat history is sent."
+            ))
+            .set_buttons(MessageButtons::YesNo)
+            .show()
+            .await;
+        if allowed != MessageDialogResult::Yes {
+            return Err("Update check cancelled.".into());
+        }
     }
 
     let current = app.package_info().version.to_string();

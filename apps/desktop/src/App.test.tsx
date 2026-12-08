@@ -67,7 +67,10 @@ it("retries failed IPC and keeps model downloads off the main chat page", async 
 				?.classList.contains("is-hidden"),
 		).toBe(true);
 		expect(container.textContent).not.toContain("Try again");
-		expect(invoke).toHaveBeenCalledTimes(2);
+		expect(container.querySelector(".header-update-btn")).toBeNull();
+		expect(
+			vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "app_info"),
+		).toHaveLength(2);
 	} finally {
 		await act(async () => root.unmount());
 		vi.unstubAllGlobals();
@@ -144,6 +147,74 @@ it("opens the dedicated Settings page, switches option sections, and returns to 
 				.querySelector(".workspace-chat")
 				?.classList.contains("is-hidden"),
 		).toBe(false);
+	} finally {
+		await act(async () => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});
+
+it("auto-detects new releases and triggers Update & Restart directly from the main page", async () => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const container = document.createElement("div");
+	const root = createRoot(container);
+	const asset = {
+		name: "Qevu_0.3.0_aarch64-unsigned.app.tar.gz",
+		url: "https://github.com/soumyachk101/Qevu/releases/download/v0.3.0/Qevu_0.3.0_aarch64-unsigned.app.tar.gz",
+		bytes: 34_000_000,
+		sha256: "b".repeat(64),
+	};
+	vi.mocked(invoke).mockImplementation(async (cmd) => {
+		switch (cmd) {
+			case "app_info":
+				return {
+					productName: "Qevu",
+					version: "0.2.1",
+					platform: "macos",
+					arch: "aarch64",
+				};
+			case "app_update_check":
+				return {
+					currentVersion: "0.2.1",
+					latestVersion: "0.3.0",
+					tag: "v0.3.0",
+					title: "Qevu v0.3.0",
+					publishedAt: "2026-12-08T12:00:00Z",
+					notes: "Bug fixes",
+					releaseUrl:
+						"https://github.com/soumyachk101/Qevu/releases/tag/v0.3.0",
+					updateAvailable: true,
+					asset,
+				};
+			case "app_update_install":
+				return {
+					version: "0.3.0",
+					filePath: "/Applications/Qevu.app",
+					sha256: asset.sha256,
+					appliedToAppBundle: true,
+					requiresRestart: true,
+					message: "Restart to finish updating.",
+				};
+			case "app_restart":
+				return;
+			default:
+				return undefined;
+		}
+	});
+	try {
+		await act(async () => root.render(<App />));
+		expect(invoke).toHaveBeenCalledWith("app_update_check", { silent: true });
+		const mainUpdateBtn = container.querySelector(
+			".header-update-btn",
+		) as HTMLButtonElement | null;
+		expect(mainUpdateBtn?.textContent).toContain("Update & Restart · v0.3.0");
+
+		await act(async () => mainUpdateBtn?.click());
+		expect(invoke).toHaveBeenCalledWith("app_update_install", {
+			latestVersion: "0.3.0",
+			asset,
+		});
+		expect(invoke).toHaveBeenCalledWith("app_restart");
 	} finally {
 		await act(async () => root.unmount());
 		container.remove();

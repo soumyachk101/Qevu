@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [INPUT]: UpdatesPanel rendered with mocked Tauri update/restart commands.
- * [OUTPUT]: Verifies consented update checks, SHA-256 package staging, and restart invocation.
+ * [OUTPUT]: Verifies update checks, single-click Update & Restart download + SHA-256 verification + app restart.
  * [POS]: Component test for Settings -> Updates & restart.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -30,7 +30,7 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-it("checks GitHub releases, downloads verified bundle, and triggers restart", async () => {
+it("checks GitHub releases and completes one-click Update & Restart", async () => {
 	const asset = {
 		name: "Qevu_0.3.0_aarch64-unsigned.app.tar.gz",
 		url: "https://github.com/soumyachk101/Qevu/releases/download/v0.3.0/Qevu_0.3.0_aarch64-unsigned.app.tar.gz",
@@ -40,11 +40,11 @@ it("checks GitHub releases, downloads verified bundle, and triggers restart", as
 	vi.mocked(invoke).mockImplementation(async (cmd) => {
 		if (cmd === "app_update_check") {
 			return {
-				currentVersion: "0.2.0",
+				currentVersion: "0.2.1",
 				latestVersion: "0.3.0",
 				tag: "v0.3.0",
 				title: "Qevu v0.3.0",
-				publishedAt: "2026-12-07T12:00:00Z",
+				publishedAt: "2026-12-08T12:00:00Z",
 				notes: "Polished UI and updater support.",
 				releaseUrl: "https://github.com/soumyachk101/Qevu/releases/tag/v0.3.0",
 				updateAvailable: true,
@@ -68,20 +68,21 @@ it("checks GitHub releases, downloads verified bundle, and triggers restart", as
 		throw new Error(`Unexpected command ${cmd}`);
 	});
 
-	await act(async () => root.render(<UpdatesPanel currentVersion="0.2.0" />));
+	await act(async () => root.render(<UpdatesPanel currentVersion="0.2.1" />));
 
 	const btn = (label: string) =>
 		Array.from(container.querySelectorAll("button")).find(
 			(b) => b.textContent === label,
 		);
 
-	await act(async () => btn("Check for updates")?.click());
+	await act(async () => btn("Check now")?.click());
 	expect(container.textContent).toContain("New release v0.3.0");
 	expect(container.textContent).toContain("Polished UI and updater support.");
 
-	await act(async () => btn("Download & verify")?.click());
-	expect(container.textContent).toContain("Update staged and verified");
-
-	await act(async () => btn("Restart to finish update")?.click());
+	await act(async () => btn("Update & Restart")?.click());
+	expect(invoke).toHaveBeenCalledWith("app_update_install", {
+		latestVersion: "0.3.0",
+		asset,
+	});
 	expect(invoke).toHaveBeenCalledWith("app_restart");
 });

@@ -30,6 +30,8 @@
 	--selection-text: #041e49;
 	--shadow-composer:
 		0 4px 20px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04);
+	--shadow-card:
+		0 2px 10px rgba(15, 23, 42, 0.035), 0 1px 2px rgba(15, 23, 42, 0.03);
 	--timeline-dot: rgba(31, 31, 31, 0.16);
 	--timeline-dot-hover: rgba(31, 31, 31, 0.45);
 	--timeline-dot-active: rgba(31, 31, 31, 0.74);
@@ -62,6 +64,7 @@
 		--selection-text: #c2e7ff;
 		--shadow-composer:
 			0 10px 30px rgba(0, 0, 0, 0.42), 0 1px 4px rgba(0, 0, 0, 0.28);
+		--shadow-card: 0 2px 12px rgba(0, 0, 0, 0.2);
 		--timeline-dot: rgba(255, 255, 255, 0.17);
 		--timeline-dot-hover: rgba(255, 255, 255, 0.5);
 		--timeline-dot-active: rgba(236, 239, 244, 0.8);
@@ -481,6 +484,35 @@ button:disabled {
 	background: transparent;
 	color: var(--secondary);
 	font-size: 0.8125rem;
+}
+
+.header-update-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	min-block-size: 2rem;
+	padding: 0.24rem 0.85rem;
+	background: var(--selection);
+	color: var(--selection-text);
+	border: 1px solid var(--composer-border);
+	font-size: 0.8rem;
+	font-weight: 600;
+	animation: pill-pop-in 200ms var(--ease-out);
+}
+
+.header-update-btn svg {
+	flex: none;
+	transition: transform 240ms var(--ease-out);
+}
+
+.header-update-btn:hover:enabled svg {
+	transform: rotate(90deg);
+}
+
+.header-update-btn:hover:enabled {
+	background: var(--accent);
+	color: var(--accent-contrast);
+	border-color: var(--accent);
 }
 
 .chat-heading label {
@@ -1535,6 +1567,29 @@ button:disabled {
 	font-weight: 600;
 }
 
+.settings-nav-badge {
+	margin-inline-start: auto;
+	padding: 0.08rem 0.5rem;
+	border-radius: 9999px;
+	background: var(--accent);
+	color: var(--accent-contrast);
+	font-size: 0.7rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.settings-nav-footer {
+	margin-top: auto;
+	padding: 0.65rem 0.75rem 0.1rem;
+	border-block-start: 1px solid var(--sidebar-edge);
+}
+
+.settings-version-tag {
+	font-size: 0.75rem;
+	color: var(--secondary);
+	font-variant-numeric: tabular-nums;
+}
+
 .settings-main {
 	min-block-size: 0;
 	min-inline-size: 0;
@@ -1547,7 +1602,7 @@ button:disabled {
 	margin-inline: auto;
 	display: flex;
 	flex-direction: column;
-	gap: 1.15rem;
+	gap: 1.05rem;
 	animation: panel-swap 170ms var(--ease-out);
 }
 
@@ -1562,11 +1617,21 @@ button:disabled {
 	}
 }
 
+.settings-panel-eyebrow {
+	display: inline-block;
+	margin-bottom: 0.25rem;
+	font-size: 0.7rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	color: var(--accent);
+}
+
 .settings-panel-header h3 {
 	margin: 0;
-	font-size: 1.35rem;
+	font-size: 1.45rem;
 	font-weight: 600;
-	letter-spacing: -0.02em;
+	letter-spacing: -0.025em;
 }
 
 .settings-panel-header p {
@@ -1575,14 +1640,35 @@ button:disabled {
 	color: var(--secondary);
 }
 
+.settings-general-pills {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.45rem;
+}
+
+.settings-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.24rem 0.72rem;
+	border-radius: 9999px;
+	background: var(--bg-shell);
+	border: 1px solid var(--sidebar-edge);
+	font-size: 0.75rem;
+	font-weight: 500;
+	color: var(--secondary);
+}
+
 .settings-card {
 	background: var(--bg-shell);
 	border: 1px solid var(--sidebar-edge);
-	border-radius: 1.05rem;
-	padding: 1.15rem 1.25rem;
+	border-radius: 1.1rem;
+	padding: 1.2rem 1.35rem;
+	box-shadow: var(--shadow-card);
 	display: grid;
-	gap: 0.75rem;
-	transition: border-color 150ms var(--ease-out);
+	gap: 0.85rem;
+	transition:
+		border-color 150ms var(--ease-out),
+		box-shadow 150ms var(--ease-out);
 }
 
 .settings-card:hover {
@@ -1624,6 +1710,54 @@ button:disabled {
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.75rem 1rem;
+}
+
+.updates-version-block {
+	display: grid;
+	gap: 0.25rem;
+}
+
+.updates-version-heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.updates-status-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.14rem 0.6rem;
+	border-radius: 9999px;
+	background: var(--surface-subtle);
+	color: var(--secondary);
+	font-size: 0.72rem;
+	font-weight: 600;
+}
+
+.updates-status-pill.is-available {
+	background: var(--selection);
+	color: var(--selection-text);
+}
+
+.updates-auto-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.55rem;
+	padding: 0.55rem 0.8rem;
+	border-radius: 0.75rem;
+	background: var(--surface);
+	border: 1px solid var(--sidebar-edge);
+	font-size: 0.84rem;
+	color: var(--text);
+	cursor: pointer;
+}
+
+.updates-auto-toggle input {
+	accent-color: var(--accent);
+	inline-size: 1rem;
+	block-size: 1rem;
+	margin: 0;
 }
 
 .updates-primary-actions {
@@ -1911,6 +2045,8 @@ button:active:enabled {
 	.settings-card,
 	.timeline-dot,
 	.timeline-tooltip,
+	.header-update-btn,
+	.header-update-btn svg,
 	.message-actions,
 	.attach-file-icon.is-animating path,
 	.audio-lines-icon.is-animating path {
