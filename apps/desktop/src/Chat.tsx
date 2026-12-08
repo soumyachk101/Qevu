@@ -890,7 +890,7 @@ function ConversationView({
 												"Summarize my selected project sources",
 												"Compare two technical options concisely",
 												"Turn rough notes into a clear checklist",
-											].map((prompt) => (
+											].map((prompt, index) => (
 												<button
 													key={prompt}
 													type="button"
@@ -900,7 +900,67 @@ function ConversationView({
 														composerInput.current?.focus();
 													}}
 												>
-													{prompt}
+													<span
+														className="starter-icon-badge"
+														aria-hidden="true"
+													>
+														{index === 0 ? (
+															<svg
+																width="16"
+																height="16"
+																viewBox="0 0 24 24"
+																fill="none"
+																stroke="currentColor"
+																strokeWidth="2"
+																strokeLinecap="round"
+																strokeLinejoin="round"
+																aria-hidden="true"
+															>
+																<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+																<path d="M8 7h8" />
+																<path d="M8 11h6" />
+															</svg>
+														) : index === 1 ? (
+															<svg
+																width="16"
+																height="16"
+																viewBox="0 0 24 24"
+																fill="none"
+																stroke="currentColor"
+																strokeWidth="2"
+																strokeLinecap="round"
+																strokeLinejoin="round"
+																aria-hidden="true"
+															>
+																<path d="M16 3h5v5" />
+																<path d="M8 3H3v5" />
+																<path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" />
+																<path d="m15 9 6-6" />
+															</svg>
+														) : (
+															<svg
+																width="16"
+																height="16"
+																viewBox="0 0 24 24"
+																fill="none"
+																stroke="currentColor"
+																strokeWidth="2"
+																strokeLinecap="round"
+																strokeLinejoin="round"
+																aria-hidden="true"
+															>
+																<rect
+																	width="18"
+																	height="18"
+																	x="3"
+																	y="3"
+																	rx="2"
+																/>
+																<path d="m9 12 2 2 4-4" />
+															</svg>
+														)}
+													</span>
+													<span className="starter-prompt-text">{prompt}</span>
 												</button>
 											))}
 										</div>
@@ -1189,12 +1249,12 @@ function ConversationView({
 								disabled={busy || loading || historyError || !draft.trim()}
 							>
 								<svg
-									width="15"
-									height="15"
+									width="16"
+									height="16"
 									viewBox="0 0 24 24"
 									fill="none"
 									stroke="currentColor"
-									strokeWidth="2.4"
+									strokeWidth="2.35"
 									strokeLinecap="round"
 									strokeLinejoin="round"
 									aria-hidden="true"
@@ -1202,7 +1262,7 @@ function ConversationView({
 									<path d="M12 19V5" />
 									<path d="m5 12 7-7 7 7" />
 								</svg>
-								Send
+								<span className="sr-only">Send</span>
 							</button>
 						</div>
 					</div>
