@@ -1,0 +1,34 @@
+/**
+ * [INPUT]: Shared appearance tokens from styles.css and appearance.css.
+ * [OUTPUT]: Neutral workspace measurements and keyboard affordances.
+ * [POS]: Shared by chat and Settings. Each workspace owns its layout.
+ */
+:root {
+	--workspace-width: 48rem;
+	--workspace-rail: clamp(13rem, 20vw, 16.25rem);
+	--workspace-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+
+.workspace-mark {
+	color: var(--accent);
+	flex: none;
+}
+
+::selection {
+	background: var(--focus-ring);
+	color: var(--text);
+}
+
+progress {
+	accent-color: var(--accent);
+}
+
+input::placeholder,
+textarea::placeholder {
+	color: var(--secondary);
+	opacity: 1;
+}
+
+kbd {
+	font-family: var(--workspace-mono);
+}

@@ -1,10 +1,16 @@
 /**
  * [INPUT]: Chat workspace, SettingsPage, local model status, auto update detection, and host metadata.
- * [OUTPUT]: Root desktop shell switching cleanly between the primary Gemini-style Chat workspace and elevated Settings page.
+ * [OUTPUT]: Root desktop shell switches between chat and Settings, restoring the chat opener’s keyboard focus.
  * [POS]: Top-level desktop view controller; coordinates auto update checks and unified Update & Restart across Chat and Settings.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { useCallback, useEffect, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { Chat } from "./Chat";
 import { type AppInfo, readAppInfo } from "./lib/ipc/app-info";
 import type { VerifiedCitation } from "./lib/ipc/chat";
@@ -61,22 +67,57 @@ export function App() {
 		null,
 	);
 
-	const openSettings = useCallback((section: SettingsSection = "general") => {
-		setSettingsSection(section);
-		setView("settings");
+	const chatWorkspace = useRef<HTMLDivElement>(null);
+	const settingsOpener = useRef<HTMLElement | null>(null);
+	const restoreChatFocus = useRef(false);
+
+	const rememberChatFocus = useCallback(() => {
+		if (!chatWorkspace.current || restoreChatFocus.current) return;
+		const focused = document.activeElement;
+		if (
+			focused instanceof HTMLElement &&
+			chatWorkspace.current.contains(focused)
+		) {
+			settingsOpener.current = focused;
+		}
+		restoreChatFocus.current = true;
 	}, []);
 
-	const openCitation = useCallback((citation: VerifiedCitation) => {
-		setCitationTarget({
-			projectId: citation.projectId,
-			documentId: citation.documentId,
-			page: citation.page,
-			lineStart: citation.lineStart,
-			lineEnd: citation.lineEnd,
-		});
-		setSettingsSection("projects");
-		setView("settings");
-	}, []);
+	const openSettings = useCallback(
+		(section: SettingsSection = "general") => {
+			rememberChatFocus();
+			setSettingsSection(section);
+			setView("settings");
+		},
+		[rememberChatFocus],
+	);
+
+	const openCitation = useCallback(
+		(citation: VerifiedCitation) => {
+			setCitationTarget({
+				projectId: citation.projectId,
+				documentId: citation.documentId,
+				page: citation.page,
+				lineStart: citation.lineStart,
+				lineEnd: citation.lineEnd,
+			});
+			openSettings("projects");
+		},
+		[openSettings],
+	);
+
+	useLayoutEffect(() => {
+		if (view !== "chat" || !restoreChatFocus.current) return;
+		const opener = settingsOpener.current;
+		settingsOpener.current = null;
+		restoreChatFocus.current = false;
+		const workspace = chatWorkspace.current;
+		if (opener?.isConnected && workspace?.contains(opener)) {
+			opener.focus({ preventScroll: true });
+			if (document.activeElement === opener) return;
+		}
+		workspace?.focus({ preventScroll: true });
+	}, [view]);
 
 	useEffect(() => {
 		if (state.kind !== "loading") return;
@@ -236,6 +277,8 @@ export function App() {
 				className={
 					view === "chat" ? "workspace-chat" : "workspace-chat is-hidden"
 				}
+				ref={chatWorkspace}
+				tabIndex={-1}
 				aria-hidden={view !== "chat"}
 			>
 				<Chat

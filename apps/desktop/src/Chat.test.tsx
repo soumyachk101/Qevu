@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [INPUT]: Native command fixtures drive Chat through real DOM controls and per-send channels.
- * [OUTPUT]: Covers partial stops, channel isolation, history recovery and failed input retry.
+ * [OUTPUT]: Covers partial stops, channel isolation, history recovery failed input retry, and a composer-first empty workspace.
  * [POS]: Exercises the renderer and typed chat adapter together at the native boundary.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -180,7 +180,7 @@ it("isolates temporary conversations from an in-flight saved conversation", asyn
 			.querySelector<HTMLInputElement>('input[type="checkbox"]')
 			?.click(),
 	);
-	await act(async () => control("New conversation").click());
+	await act(async () => control("New chat").click());
 	expect(native).toHaveBeenCalledWith("chat_history", {
 		temporary: true,
 		conversationId: "private",
@@ -736,4 +736,85 @@ it("shows inline voice notice instead of redirecting when dictation is unavailab
 	);
 	await act(async () => control("Voice settings").click());
 	expect(onOpenSettings).toHaveBeenCalledWith("voice");
+});
+
+it("shows a real composer before first use and sends the draft once through the correct privacy mode", async () => {
+	await act(async () => root.render(<Chat />));
+	expect(container.querySelector(".workspace-intro h3")?.textContent).toBe(
+		"What’s on your mind?",
+	);
+	const toggle = container.querySelector<HTMLInputElement>(
+		'.chat-heading input[type="checkbox"]',
+	);
+	if (!toggle) throw new Error("Missing temporary mode toggle");
+	await act(async () => toggle.click());
+	expect(container.querySelector(".workspace-intro h3")?.textContent).toBe(
+		"Temporary chat",
+	);
+	expect(container.querySelector(".workspace-intro p")?.textContent).toContain(
+		"aren’t saved to your history",
+	);
+	expect(composer().value).toBe("");
+	expect(native).not.toHaveBeenCalledWith("chat_new", expect.anything());
+	await type("Keep this temporary");
+	expect(native).not.toHaveBeenCalledWith("chat_new", expect.anything());
+	await key("Enter");
+	expect(native).toHaveBeenCalledWith("chat_new", { temporary: true });
+	expect(native).toHaveBeenCalledWith(
+		"chat_send",
+		expect.objectContaining({
+			temporary: true,
+			conversationId: "private",
+			text: "Keep this temporary",
+		}),
+	);
+	expect(sends).toHaveLength(1);
+});
+
+it("retains a first draft if chat creation fails, and opens model setup without creating history", async () => {
+	const base = native.getMockImplementation();
+	if (!base) throw new Error("Missing adapter");
+	native.mockImplementation(async (name, args) => {
+		if (name === "chat_list") return [];
+		if (name === "chat_new") throw new Error("storage");
+		return base(name, args);
+	});
+	const open = vi.fn();
+	await act(async () =>
+		root.render(<Chat needsModelSetup onOpenSettings={open} />),
+	);
+	await act(async () =>
+		container.querySelector<HTMLButtonElement>(".model-setup-link")?.click(),
+	);
+	expect(open).toHaveBeenCalledWith("models");
+	expect(native).not.toHaveBeenCalledWith("chat_new", expect.anything());
+	await type("Don't lose my question");
+	await key("Enter");
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+		"Couldn't create",
+	);
+	expect(composer().value).toBe("Don't lose my question");
+	expect(sends).toHaveLength(0);
+});
+
+it("shows list errors when history is collapsed and ignores chat shortcuts while Settings is active", async () => {
+	const base = native.getMockImplementation();
+	if (!base) throw new Error("Missing adapter");
+	native.mockImplementation(async (name, args) =>
+		name === "chat_list"
+			? Promise.reject(new Error("storage"))
+			: base(name, args),
+	);
+	await act(async () => root.render(<Chat active={false} />));
+	await act(async () =>
+		window.dispatchEvent(
+			new KeyboardEvent("keydown", { key: "n", ctrlKey: true }),
+		),
+	);
+	expect(native).not.toHaveBeenCalledWith("chat_new", expect.anything());
+	await act(async () => control("Hide sidebar").click());
+	expect(
+		container.querySelector(".chat-main [role=alert]")?.textContent,
+	).toContain("Couldn't list conversations.");
+	expect(control("Reload list")).toBeDefined();
 });

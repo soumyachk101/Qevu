@@ -1,6 +1,6 @@
 /**
  * [INPUT]: The chat sidebar supplies the privacy mode and selection callback.
- * [OUTPUT]: ConversationSearch reports the selected conversation ID and title.
+ * [OUTPUT]: An inline search field reports the selected conversation ID and title.
  * [POS]: Each privacy mode owns its input. Each phrase owns its result list.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -59,22 +59,40 @@ function ScopedSearch({ temporary, onSelect }: SearchProps) {
 	return (
 		<search aria-label="Conversation history">
 			<label htmlFor="conversation-search">Search conversations</label>
-			<input
-				id="conversation-search"
-				type="search"
-				placeholder="Search history (⌘K)"
-				autoComplete="off"
-				spellCheck={false}
-				maxLength={256}
-				value={input}
-				onChange={(event) => setInput(event.currentTarget.value)}
-			/>
+			<div className="chat-search-field">
+				<svg
+					width="17"
+					height="17"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.75"
+					strokeLinecap="round"
+					aria-hidden="true"
+				>
+					<circle cx="10.5" cy="10.5" r="6.5" />
+					<path d="m16 16 4.5 4.5" />
+				</svg>
+				<input
+					id="conversation-search"
+					type="search"
+					placeholder="Search chats"
+					autoComplete="off"
+					spellCheck={false}
+					maxLength={256}
+					value={input}
+					onChange={(event) => setInput(event.currentTarget.value)}
+				/>
+			</div>
 			{query && (
 				<Results
 					key={query}
 					query={query}
 					temporary={temporary}
-					onSelect={onSelect}
+					onSelect={(id, title) => {
+						setInput("");
+						onSelect(id, title);
+					}}
 				/>
 			)}
 		</search>
