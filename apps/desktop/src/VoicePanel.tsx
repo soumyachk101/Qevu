@@ -150,7 +150,9 @@ export function VoicePanel() {
 			<div className="pref-group">
 				<div className="pref-row">
 					<div className="pref-copy">
-						<h4>Voice input</h4>
+						<h4 id="settings-voice-input-heading" tabIndex={-1}>
+							Voice input
+						</h4>
 						<p>
 							Record only when you choose. Audio stays in memory; you can edit
 							the transcript or discard it.
@@ -225,7 +227,9 @@ export function VoicePanel() {
 			<form className="pref-group pref-form" onSubmit={handleSpeak}>
 				<div className="pref-row">
 					<div className="pref-copy">
-						<h4>Spoken output</h4>
+						<h4 id="settings-voice-output-heading" tabIndex={-1}>
+							Spoken output
+						</h4>
 						<p>Listen to a short piece of text using an offline voice.</p>
 					</div>
 					<span

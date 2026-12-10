@@ -164,7 +164,9 @@ function Artifact({
 	return (
 		<section className="artifact" aria-labelledby={`model-${role}`}>
 			<div className="artifact-head">
-				<h3 id={`model-${role}`}>{title}</h3>
+				<h3 id={`model-${role}`} tabIndex={-1}>
+					{title}
+				</h3>
 				<output
 					className={
 						inventoryFailed ||

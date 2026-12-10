@@ -104,7 +104,9 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 		<section className="pref-stack" aria-label="Workspace backup and recovery">
 			<form className="pref-group pref-form" onSubmit={handleExport}>
 				<div className="pref-copy">
-					<h4>Create an archive</h4>
+					<h4 id="settings-export-heading" tabIndex={-1}>
+						Create an archive
+					</h4>
 					<p>
 						Save your workspace with a passphrase. Model weights and secrets are
 						not included.
@@ -140,7 +142,9 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 			</form>
 			<form className="pref-group pref-form" onSubmit={handleRestore}>
 				<div className="pref-copy">
-					<h4>Restore from backup</h4>
+					<h4 id="settings-restore-heading" tabIndex={-1}>
+						Restore from backup
+					</h4>
 					<p>Use the passphrase you created the archive with.</p>
 					<SettingsNotice kind="warning" live={false}>
 						Restoring replaces your current workspace after the archive is

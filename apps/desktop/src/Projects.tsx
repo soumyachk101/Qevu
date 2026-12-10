@@ -261,7 +261,9 @@ export function Projects({
 		<section className="projects" aria-labelledby="projects-title">
 			<div className="projects-heading">
 				<div className="pref-copy">
-					<h4 id="projects-title">Project library</h4>
+					<h4 id="projects-title" tabIndex={-1}>
+						Project library
+					</h4>
 					<p>Create a project to group documents you want to use together.</p>
 				</div>
 				<button
@@ -294,7 +296,9 @@ export function Projects({
 			{status && <SettingsNotice>{status}</SettingsNotice>}
 
 			<div className="pref-copy">
-				<h4>Active project</h4>
+				<h4 id="settings-active-project-heading" tabIndex={-1}>
+					Active project
+				</h4>
 				<p>
 					{!loading && !error && projects.length === 0
 						? "Your library is empty. Create a project above to add sources."

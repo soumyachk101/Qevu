@@ -78,7 +78,9 @@ export function WebPanel() {
 		<section className="pref-stack" aria-label="Optional web retrieval">
 			<form className="pref-group pref-form" onSubmit={handleSearch}>
 				<div className="pref-copy">
-					<h4>Search the web</h4>
+					<h4 id="settings-web-search-heading" tabIndex={-1}>
+						Search the web
+					</h4>
 					<p>
 						Find sources by topic. Each result includes its original URL and
 						retrieval time.
@@ -135,7 +137,9 @@ export function WebPanel() {
 			</form>
 			<form className="pref-group pref-form" onSubmit={handleFetch}>
 				<div className="pref-copy">
-					<h4>Read a page</h4>
+					<h4 id="settings-web-page-heading" tabIndex={-1}>
+						Read a page
+					</h4>
 					<p>
 						Fetch a text excerpt from a specific URL without opening the site.
 					</p>

@@ -170,7 +170,9 @@ export function UpdatesPanel({
 			aria-label="App updates and restart"
 		>
 			<div className="pref-group">
-				<h4>Installed version</h4>
+				<h4 id="settings-installed-heading" tabIndex={-1}>
+					Installed version
+				</h4>
 				<div className="updates-status-row">
 					<div className="updates-version-block">
 						<div className="updates-version-heading">
@@ -221,6 +223,7 @@ export function UpdatesPanel({
 				<label className="updates-auto-toggle pref-row">
 					<input
 						type="checkbox"
+						id="settings-check-on-launch"
 						checked={autoCheck}
 						onChange={(event) => onToggleAutoCheck(event.target.checked)}
 					/>

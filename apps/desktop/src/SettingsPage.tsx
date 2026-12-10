@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Active section selection, host metadata, project selection callbacks, and model/update status listeners.
- * [OUTPUT]: Responsive settings workspace with grouped sections, a mobile navigator, and persistent model management.
+ * [OUTPUT]: Responsive settings console with page shortcuts, keyboard navigation, grouped panels, and persistent model management.
  * [POS]: Isolates configuration, downloads, tools, backups, voice, web retrieval, and updates from the chat workspace.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -18,6 +18,7 @@ import { UpdatesPanel } from "./UpdatesPanel";
 import { VoicePanel } from "./VoicePanel";
 import { WebPanel } from "./WebPanel";
 import "./settings-workspace.css";
+import "./settings-console.css";
 
 export type SettingsSection =
 	| "general"
@@ -240,6 +241,77 @@ const settingsTopics: Record<
 	},
 };
 
+const sectionGuides: Record<
+	SettingsSection,
+	{ noteTitle: string; note: string; jumps: readonly [string, string][] }
+> = {
+	general: {
+		noteTitle: "Stored on this device",
+		note: "Nothing here requires a Qevu account. Network features have their own controls.",
+		jumps: [
+			["settings-appearance-heading", "Theme"],
+			["settings-privacy-heading", "Privacy"],
+			["settings-runtime-heading", "Desktop runtime"],
+		],
+	},
+	models: {
+		noteTitle: "Inference stays local",
+		note: "Install the text model for chat. Add the optional projector only if you want to use images.",
+		jumps: [
+			["model-text", "Text model"],
+			["model-projector", "Image projector"],
+		],
+	},
+	projects: {
+		noteTitle: "A library per project",
+		note: "Keep reference files together. Changing the active project changes which sources are available to your chat.",
+		jumps: [
+			["projects-title", "Project library"],
+			["settings-active-project-heading", "Active project"],
+		],
+	},
+	tools: {
+		noteTitle: "Review before running",
+		note: "File grants are read-only. You can revoke one here without deleting the original file.",
+		jumps: [
+			["settings-file-access-heading", "File grants"],
+			["settings-run-tool-heading", "Tool runner"],
+		],
+	},
+	voice: {
+		noteTitle: "No cloud fallback",
+		note: "Qevu uses your device for voice. Microphone access is only needed when you choose to record.",
+		jumps: [
+			["settings-voice-input-heading", "Dictation"],
+			["settings-voice-output-heading", "Read aloud"],
+		],
+	},
+	web: {
+		noteTitle: "A separate network request",
+		note: "Search sends your query. The page reader requests the URL. Neither includes your chat history.",
+		jumps: [
+			["settings-web-search-heading", "Web search"],
+			["settings-web-page-heading", "Page reader"],
+		],
+	},
+	backup: {
+		noteTitle: "Keep your passphrase",
+		note: "Save the passphrase somewhere separate from your archive. Qevu cannot recover it for you.",
+		jumps: [
+			["settings-export-heading", "Create backup"],
+			["settings-restore-heading", "Restore backup"],
+		],
+	},
+	updates: {
+		noteTitle: "Restart on your terms",
+		note: "A check only looks for a release. Installing an update or restarting is a separate action.",
+		jumps: [
+			["settings-installed-heading", "Installed version"],
+			["settings-check-on-launch", "Launch preferences"],
+		],
+	},
+};
+
 export function SettingsPage({
 	visible,
 	activeSection,
@@ -354,6 +426,18 @@ export function SettingsPage({
 	}
 
 	const hasUpdate = Boolean(updateCheck?.updateAvailable);
+	const guide = sectionGuides[activeSection];
+	const jumps = guide.jumps.filter(
+		([id]) => id !== "settings-check-on-launch" || onToggleAutoCheck,
+	);
+
+	function focusSetting(id: string) {
+		const element = document.getElementById(id);
+		if (element && pane.current?.contains(element)) {
+			element.scrollIntoView?.({ block: "start" });
+			element.focus({ preventScroll: true });
+		}
+	}
 
 	return (
 		<section
@@ -385,14 +469,22 @@ export function SettingsPage({
 					</svg>
 					Back to chat
 				</button>
-				<h2 className="settings-nav-title">Settings</h2>
+				<div className="settings-nav-brand">
+					<div className="settings-nav-emblem" aria-hidden="true">
+						<span />
+					</div>
+					<div>
+						<span className="settings-brand-name">QEVU DESKTOP</span>
+						<h2 className="settings-nav-title">Settings</h2>
+					</div>
+				</div>
 				<div className="settings-compact-nav">
 					<label htmlFor="settings-section-select">Settings section</label>
 					<select
 						id="settings-section-select"
 						value={activeSection}
 						onChange={(event) =>
-							onSelectSection(event.target.value as SettingsSection)
+							navigate(event.target.value as SettingsSection)
 						}
 					>
 						{navGroups.map((group) => (
@@ -444,7 +536,11 @@ export function SettingsPage({
 						}}
 					/>
 				</form>
-				<nav aria-label="Settings navigation" className="settings-nav-groups">
+				<nav
+					aria-label="Settings navigation"
+					className="settings-nav-groups"
+					data-searching={words.length > 0}
+				>
 					{!firstMatch && (
 						<p className="settings-find-empty" role="status">
 							No matching settings. Try “theme”, “backup”, or “voice”.
@@ -478,12 +574,14 @@ export function SettingsPage({
 					))}
 				</nav>
 				<div className="settings-nav-footer">
+					<span className="settings-footer-indicator" aria-hidden="true" />
+					<span>On-device workspace</span>
 					<span className="settings-version-tag">
-						Qevu {currentVersion ? `· v${currentVersion}` : "desktop"}
+						{currentVersion ? `v${currentVersion}` : "Desktop"}
 					</span>
 				</div>
 			</aside>
-			<div className="settings-main" ref={pane}>
+			<div className="settings-main" data-section={activeSection} ref={pane}>
 				<div className="settings-panel">
 					<header className="settings-panel-header">
 						<span className="settings-panel-eyebrow">
@@ -500,12 +598,41 @@ export function SettingsPage({
 							>
 								{title}
 							</h3>
-							<span className="settings-context-tag">
-								{settingsTopics[activeSection].label}
-							</span>
 						</div>
 						<p>{summaries[activeSection]}</p>
+						<span className="settings-context-tag">
+							{settingsTopics[activeSection].label}
+						</span>
 					</header>
+
+					<div className="settings-focus-rail">
+						<nav aria-label="On this page">
+							<h4>On this page</h4>
+							{jumps.map(([id, label]) => (
+								<button key={id} type="button" onClick={() => focusSetting(id)}>
+									<span>{label}</span>
+									<svg
+										width="12"
+										height="12"
+										viewBox="0 0 12 12"
+										fill="none"
+										stroke="currentColor"
+										strokeWidth="1.4"
+										strokeLinecap="round"
+										strokeLinejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M3 3l6 6M5 9h4V5" />
+									</svg>
+								</button>
+							))}
+						</nav>
+						<div className="settings-focus-note">
+							<span aria-hidden="true">{sectionIcon(activeSection)}</span>
+							<h4>{guide.noteTitle}</h4>
+							<p>{guide.note}</p>
+						</div>
+					</div>
 
 					<div
 						className="settings-card settings-general"
@@ -513,7 +640,9 @@ export function SettingsPage({
 					>
 						<section className="pref-group" aria-label="Theme preferences">
 							<div className="pref-copy">
-								<h4>Appearance</h4>
+								<h4 id="settings-appearance-heading" tabIndex={-1}>
+									Appearance
+								</h4>
 								<p>Choose a look, or let Qevu follow your system.</p>
 							</div>
 							<AppearanceSettings />
@@ -522,7 +651,9 @@ export function SettingsPage({
 							className="pref-group"
 							aria-label="Local data and network access"
 						>
-							<h4>Privacy on this device</h4>
+							<h4 id="settings-privacy-heading" tabIndex={-1}>
+								Privacy on this device
+							</h4>
 							<div className="pref-row">
 								<div className="pref-copy">
 									<h5>Local storage</h5>
@@ -546,7 +677,9 @@ export function SettingsPage({
 							</div>
 						</section>
 						<section className="pref-group" aria-label="Desktop runtime">
-							<h4>About Qevu</h4>
+							<h4 id="settings-runtime-heading" tabIndex={-1}>
+								About Qevu
+							</h4>
 							<div className="pref-row">
 								<div className="pref-copy">
 									<h5>Desktop runtime</h5>

@@ -159,7 +159,9 @@ export function ToolsPanel() {
 		<section className="tools-panel pref-stack" aria-label="Local tools">
 			<div className="tools-grants pref-group">
 				<div className="pref-copy">
-					<h4>File access</h4>
+					<h4 id="settings-file-access-heading" tabIndex={-1}>
+						File access
+					</h4>
 					<p>
 						Select individual files to grant read-only access. You can revoke a
 						grant here.
@@ -197,7 +199,9 @@ export function ToolsPanel() {
 
 			<div className="tools-runner pref-group pref-form">
 				<div className="pref-copy">
-					<h4>Run a local tool</h4>
+					<h4 id="settings-run-tool-heading" tabIndex={-1}>
+						Run a local tool
+					</h4>
 					<p>
 						Set the inputs, then review the exact action before approving it.
 					</p>

@@ -66,6 +66,16 @@ it("finds a Settings page by its controls and opens the match on Enter", async (
 		);
 		expect(document.activeElement?.id).toBe("settings-title-backup");
 		expect(search.value).toBe("");
+
+		const jump = [
+			...node.querySelectorAll<HTMLButtonElement>(
+				".settings-focus-rail button",
+			),
+		].find((button) => button.textContent?.startsWith("Restore backup"));
+		if (!jump) throw Error("Missing restore shortcut");
+		await act(async () => jump.click());
+		expect(document.activeElement?.id).toBe("settings-restore-heading");
+		expect(node.querySelector("#settings-title-backup")).not.toBeNull();
 	} finally {
 		await act(async () => root.unmount());
 		node.remove();
