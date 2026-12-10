@@ -1,10 +1,11 @@
 /**
  * [INPUT]: Native chat and search provide scoped histories, run events and search matches.
- * [OUTPUT]: Chat presents scoped search, an offline Markdown transcript and a streaming composer.
+ * [OUTPUT]: Composer-first chat, searchable history, a Markdown transcript and local tools.
  * [POS]: Each conversation view owns its draft and retires its channel when the selection changes.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { WorkspaceIntro, WorkspaceMark } from "./WorkspaceIntro";
+import "./chat-workspace.css";
 import {
 	type CSSProperties,
 	lazy,
@@ -142,7 +143,59 @@ function summarizeTurnPreview(content: string): string {
 	return normalized.length > 56 ? `${normalized.slice(0, 55)}…` : normalized;
 }
 
+type FirstTurn = { text: string; attachments: StagedImageInfo[] };
+
+const blankConversation: Conversation = { id: "", title: "" };
+const narrowChat = () =>
+	window.matchMedia?.("(max-width: 45rem)").matches ?? false;
+
+function ChatGlyph({
+	name,
+}: {
+	name:
+		| "new"
+		| "ideas"
+		| "compare"
+		| "notes"
+		| "copy"
+		| "branch"
+		| "check"
+		| "menu"
+		| "close";
+}) {
+	const paths = {
+		new: "M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M11 13l1-4 7-7 3 3-7 7-4 1Z",
+		ideas:
+			"M8.5 15.5c0-2.2-3-3.2-3-7A6.5 6.5 0 0 1 18.5 8.5c0 3.8-3 4.8-3 7M9 17h6m-5 3h4",
+		compare: "M5 7h14l-3-3m3 13H5l3 3M19 7l-3 3M5 17l3-3",
+		notes: "M10 6h10m-10 6h10m-10 6h10M3 6l1 1 2-3m-3 8 1 1 2-3m-3 8 1 1 2-3",
+		copy: "M8.5 8.5h12v12h-12zM15 5.5V3.5h-12v12h2",
+		branch:
+			"M7 6v11m0-3c0-5 10-1 10-7M7 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4M7 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4m10-14a2 2 0 1 0 0 4 2 2 0 0 0 0-4",
+		check: "m4 12 5 5L20 6",
+		menu: "M5 12h.01M12 12h.01M19 12h.01",
+		close: "m6 6 12 12M6 18 18 6",
+	};
+	return (
+		<svg
+			width="18"
+			height="18"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth={name === "menu" ? "3.5" : "1.65"}
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden="true"
+		>
+			<path d={paths[name]} />
+		</svg>
+	);
+}
+
 function ConversationView({
+	firstTurn,
+	onStart,
 	temporary,
 	conversation,
 	active,
@@ -153,6 +206,8 @@ function ConversationView({
 	onOpenSettings,
 	onOpenCitation,
 }: {
+	firstTurn?: FirstTurn;
+	onStart?: (turn: FirstTurn) => Promise<void>;
 	temporary: boolean;
 	conversation: Conversation;
 	active: boolean;
@@ -164,9 +219,10 @@ function ConversationView({
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 }) {
 	const [messages, setMessages] = useState<Message[]>([]);
-	const [loading, setLoading] = useState(true);
+	const [loading, setLoading] = useState(Boolean(conversation.id));
 	const [historyError, setHistoryError] = useState(false);
-	const [draft, setDraft] = useState("");
+	const [draft, setDraft] = useState(firstTurn?.text ?? "");
+	const queuedTurn = useRef(firstTurn);
 	const [phase, setPhase] = useState<
 		"idle" | "starting" | "streaming" | "stopping" | "refreshing"
 	>("idle");
@@ -186,7 +242,9 @@ function ConversationView({
 		null,
 	);
 	const [vision, setVision] = useState<VisionCapabilities | null>(null);
-	const [attachments, setAttachments] = useState<StagedImageInfo[]>([]);
+	const [attachments, setAttachments] = useState<StagedImageInfo[]>(
+		firstTurn?.attachments ?? [],
+	);
 	const [imageError, setImageError] = useState("");
 	const run = useRef<Run | null>(null);
 	const historyVersion = useRef(0);
@@ -311,6 +369,7 @@ function ConversationView({
 	}
 
 	const loadBranches = useCallback(async () => {
+		if (!id) return;
 		try {
 			const rows = await listBranches(temporary, id);
 			setBranches(rows);
@@ -323,6 +382,7 @@ function ConversationView({
 	}, [temporary, id]);
 
 	const loadHistory = useCallback(async () => {
+		if (!id) return;
 		const version = ++historyVersion.current;
 		setLoading(true);
 		setHistoryError(false);
@@ -410,7 +470,18 @@ function ConversationView({
 	}
 
 	async function send(text: string) {
-		if (run.current || loading || historyError || !text.trim()) return;
+		if (run.current || loading || historyError || !text.trim() || !active)
+			return;
+		if (!id) {
+			if (!onStart || phase !== "idle") return;
+			setPhase("starting");
+			try {
+				await onStart({ text, attachments });
+			} finally {
+				setPhase("idle");
+			}
+			return;
+		}
 		const current: Run = { id: null, sequence: -1, terminal: false };
 		run.current = current;
 		setPhase("starting");
@@ -518,6 +589,16 @@ function ConversationView({
 		}
 	}
 
+	// Replay only the submit gesture that created this conversation, after its
+	// native history is ready. Switching to another chat never replays a draft.
+	useEffect(() => {
+		if (!active || !queuedTurn.current || loading || historyError || !id)
+			return;
+		const next = queuedTurn.current;
+		queuedTurn.current = undefined;
+		void send(next.text);
+	});
+
 	const stop = useCallback(async () => {
 		const current = run.current;
 		if (!current?.id || current.terminal || phase !== "streaming") return;
@@ -534,7 +615,7 @@ function ConversationView({
 
 	useEffect(() => {
 		function keydown(event: KeyboardEvent) {
-			if (event.key !== "Escape" || event.isComposing) return;
+			if (!active || event.key !== "Escape" || event.isComposing) return;
 			if (voiceRecording) {
 				event.preventDefault();
 				void cancelAudioMode();
@@ -547,7 +628,7 @@ function ConversationView({
 		}
 		window.addEventListener("keydown", keydown);
 		return () => window.removeEventListener("keydown", keydown);
-	}, [phase, stop, voiceRecording, cancelAudioMode]);
+	}, [active, phase, stop, voiceRecording, cancelAudioMode]);
 
 	const last = messages.at(-1);
 	const previous = messages.at(-2);
@@ -610,10 +691,17 @@ function ConversationView({
 	const showConversationTools =
 		hasMessages || branches.length > 1 || Boolean(exportPreview);
 	return (
-		<section className="conversation" aria-label="Selected conversation">
+		<section
+			className={
+				hasMessages || historyError
+					? "conversation"
+					: "conversation conversation-idle"
+			}
+			aria-label="Selected conversation"
+		>
 			<div
 				className={
-					hasMessages || selectedProjectName
+					showConversationTools || selectedProjectName
 						? "conversation-header"
 						: "conversation-header sr-only"
 				}
@@ -627,53 +715,74 @@ function ConversationView({
 					)}
 				</div>
 				{showConversationTools && (
-					<div className="conversation-tools">
-						{branches.length > 1 && (
-							<>
-								<label htmlFor="branch-select">Branch</label>
-								<select
-									id="branch-select"
-									value={branchId}
-									disabled={busy}
-									onChange={(event) => {
-										setBranchId(event.target.value);
-										setExportPreview(null);
-									}}
-								>
-									{branches.map((branch, index) => (
-										<option key={branch.id} value={branch.id}>
-											{branch.isRoot
-												? "Main branch"
-												: `Branch ${index} (from #${branch.ancestorOrdinal ?? "?"})`}
-										</option>
-									))}
-								</select>
-								{branchId !== id && (
-									<button
-										type="button"
+					<details
+						className="thread-options"
+						onBlur={(event) => {
+							if (!event.currentTarget.contains(event.relatedTarget))
+								event.currentTarget.open = false;
+						}}
+						onKeyDown={(event) => {
+							if (event.key === "Escape" && event.currentTarget.open) {
+								event.stopPropagation();
+								event.currentTarget.open = false;
+								event.currentTarget.querySelector("summary")?.focus();
+							}
+						}}
+					>
+						<summary
+							aria-label="Conversation options"
+							title="Conversation options"
+						>
+							<ChatGlyph name="menu" />
+						</summary>
+						<div className="conversation-tools">
+							{branches.length > 1 && (
+								<>
+									<label htmlFor="branch-select">Branch</label>
+									<select
+										id="branch-select"
+										value={branchId}
 										disabled={busy}
-										onClick={handleDeleteBranch}
+										onChange={(event) => {
+											setBranchId(event.target.value);
+											setExportPreview(null);
+										}}
 									>
-										Delete branch
-									</button>
-								)}
-							</>
-						)}
-						<button
-							type="button"
-							disabled={busy || loading || historyError}
-							onClick={() => void handleExport("markdown")}
-						>
-							Export Markdown
-						</button>
-						<button
-							type="button"
-							disabled={busy || loading || historyError}
-							onClick={() => void handleExport("json")}
-						>
-							Export JSON
-						</button>
-					</div>
+										{branches.map((branch, index) => (
+											<option key={branch.id} value={branch.id}>
+												{branch.isRoot
+													? "Main branch"
+													: `Branch ${index} (from #${branch.ancestorOrdinal ?? "?"})`}
+											</option>
+										))}
+									</select>
+									{branchId !== id && (
+										<button
+											type="button"
+											disabled={busy}
+											onClick={handleDeleteBranch}
+										>
+											Delete branch
+										</button>
+									)}
+								</>
+							)}
+							<button
+								type="button"
+								disabled={busy || loading || historyError}
+								onClick={() => void handleExport("markdown")}
+							>
+								Export Markdown
+							</button>
+							<button
+								type="button"
+								disabled={busy || loading || historyError}
+								onClick={() => void handleExport("json")}
+							>
+								Export JSON
+							</button>
+						</div>
+					</details>
 				)}
 			</div>
 			{exportPreview && (
@@ -783,6 +892,11 @@ function ConversationView({
 									{message.role === "assistant" && (
 										<button
 											type="button"
+											title={
+												copiedOrdinal === message.ordinal
+													? "Copied"
+													: "Copy reply"
+											}
 											onClick={() => {
 												void navigator.clipboard
 													?.writeText(message.content)
@@ -792,19 +906,28 @@ function ConversationView({
 													.catch(() => {});
 											}}
 										>
-											{copiedOrdinal === message.ordinal
-												? "Copied"
-												: "Copy reply"}
+											<ChatGlyph
+												name={
+													copiedOrdinal === message.ordinal ? "check" : "copy"
+												}
+											/>
+											<span className="sr-only">
+												{copiedOrdinal === message.ordinal
+													? "Copied"
+													: "Copy reply"}
+											</span>
 										</button>
 									)}
 									{message.id && message.state !== "running" && !busy && (
 										<button
 											type="button"
+											title="Branch from message"
 											onClick={() => {
 												if (message.id) void handleCreateBranch(message.id);
 											}}
 										>
-											Branch from message
+											<ChatGlyph name="branch" />
+											<span className="sr-only">Branch from message</span>
 										</button>
 									)}
 								</div>
@@ -841,120 +964,10 @@ function ConversationView({
 								</article>
 							</>
 						)}
-						{!messages.length && !live && !historyError && (
-							<div className="chat-empty-state">
-								{loading ? (
-									<p role="status">Loading messages…</p>
-								) : (
-									<>
-										<WorkspaceIntro temporary={temporary} />
-										{needsModelSetup && onOpenSettings && (
-											<button
-												type="button"
-												className="setup-nudge-pill"
-												onClick={() => onOpenSettings("models")}
-											>
-												Download or import a local model in Settings
-											</button>
-										)}
-										<div className="starter-prompts">
-											{[
-												"Summarize my selected project sources",
-												"Compare two technical options concisely",
-												"Turn rough notes into a clear checklist",
-											].map((prompt, index) => (
-												<button
-													key={prompt}
-													type="button"
-													className="starter-prompt-btn"
-													onClick={() => {
-														setDraft(prompt);
-														composerInput.current?.focus();
-													}}
-												>
-													<span
-														className="starter-icon-badge"
-														aria-hidden="true"
-													>
-														{index === 0 ? (
-															<svg
-																width="16"
-																height="16"
-																viewBox="0 0 24 24"
-																fill="none"
-																stroke="currentColor"
-																strokeWidth="2"
-																strokeLinecap="round"
-																strokeLinejoin="round"
-																aria-hidden="true"
-															>
-																<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-																<path d="M8 7h8" />
-																<path d="M8 11h6" />
-															</svg>
-														) : index === 1 ? (
-															<svg
-																width="16"
-																height="16"
-																viewBox="0 0 24 24"
-																fill="none"
-																stroke="currentColor"
-																strokeWidth="2"
-																strokeLinecap="round"
-																strokeLinejoin="round"
-																aria-hidden="true"
-															>
-																<path d="M16 3h5v5" />
-																<path d="M8 3H3v5" />
-																<path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" />
-																<path d="m15 9 6-6" />
-															</svg>
-														) : (
-															<svg
-																width="16"
-																height="16"
-																viewBox="0 0 24 24"
-																fill="none"
-																stroke="currentColor"
-																strokeWidth="2"
-																strokeLinecap="round"
-																strokeLinejoin="round"
-																aria-hidden="true"
-															>
-																<rect
-																	width="18"
-																	height="18"
-																	x="3"
-																	y="3"
-																	rx="2"
-																/>
-																<path d="m9 12 2 2 4-4" />
-															</svg>
-														)}
-													</span>
-													<span className="starter-prompt-text">{prompt}</span>
-													<svg
-														className="starter-prompt-arrow"
-														viewBox="0 0 16 16"
-														width="16"
-														height="16"
-														fill="none"
-														aria-hidden="true"
-													>
-														<path
-															d="M4 12 12 4M6 4h6v6"
-															stroke="currentColor"
-															strokeWidth="1.5"
-															strokeLinecap="round"
-															strokeLinejoin="round"
-														/>
-													</svg>
-												</button>
-											))}
-										</div>
-									</>
-								)}
-							</div>
+						{loading && !hasMessages && (
+							<p role="status" className="chat-status-line">
+								Loading messages…
+							</p>
 						)}
 						{historyError && (
 							<div role="alert">
@@ -1046,6 +1059,9 @@ function ConversationView({
 						: "composer-dock"
 				}
 			>
+				{!hasMessages && !loading && !historyError && (
+					<WorkspaceIntro temporary={temporary} />
+				)}
 				<form
 					className="composer"
 					onSubmit={(event) => {
@@ -1058,7 +1074,7 @@ function ConversationView({
 						ref={composerInput}
 						id="chat-message"
 						rows={2}
-						placeholder="Ask anything locally…"
+						placeholder="Message Qevu…"
 						value={draft}
 						readOnly={busy}
 						aria-describedby="chat-shortcuts"
@@ -1255,6 +1271,43 @@ function ConversationView({
 						</div>
 					</div>
 				</form>
+				{!hasMessages && !loading && !historyError && (
+					<div className="composer-suggestions">
+						{needsModelSetup && onOpenSettings ? (
+							<button
+								type="button"
+								className="model-setup-link"
+								onClick={() => onOpenSettings("models")}
+							>
+								Set up a local model <span aria-hidden="true">→</span>
+							</button>
+						) : (
+							<section className="prompt-chips" aria-label="Prompt starters">
+								{(
+									[
+										["ideas", "Brainstorm an idea"],
+										["compare", "Compare options"],
+										["notes", "Organize notes"],
+									] as const
+								).map(([icon, prompt]) => (
+									<button
+										key={icon}
+										type="button"
+										className="starter-prompt-btn"
+										disabled={busy}
+										onClick={() => {
+											setDraft(prompt);
+											composerInput.current?.focus();
+										}}
+									>
+										<ChatGlyph name={icon} />
+										{prompt}
+									</button>
+								))}
+							</section>
+						)}
+					</div>
+				)}
 				{(status || notice || budget) && (
 					<div className="composer-meta">
 						<p role="status">{[status, notice].filter(Boolean).join(" ")}</p>
@@ -1327,6 +1380,8 @@ function Conversations({
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
 	const creatingRef = useRef(false);
+	const [listFailed, setListFailed] = useState(false);
+	const pendingTurn = useRef<(FirstTurn & { id: string }) | null>(null);
 	const mounted = useRef(false);
 	const request = useRef(0);
 	const searchSelection = useRef<Conversation | null>(null);
@@ -1343,12 +1398,16 @@ function Conversations({
 				match && !result.some((row) => row.id === match.id)
 					? [match, ...result]
 					: result;
+			setListFailed(false);
 			setItems(rows);
 			setSelected((id) =>
 				rows.some((row) => row.id === id) ? id : (result[0]?.id ?? null),
 			);
 		} catch {
-			if (request.current === version) setError("Couldn't list conversations.");
+			if (request.current === version) {
+				setListFailed(true);
+				setError("Couldn't list conversations.");
+			}
 		} finally {
 			if (request.current === version) setLoading(false);
 		}
@@ -1363,33 +1422,42 @@ function Conversations({
 		};
 	}, [refresh]);
 
-	const create = useCallback(async () => {
-		if (creatingRef.current || loading) return;
-		creatingRef.current = true;
-		setCreating(true);
-		setError("");
-		try {
-			const id = await newChat(temporary);
-			if (!mounted.current) return;
-			request.current++;
-			setLoading(false);
-			setItems((rows) => [
-				{ id, title: "New conversation" },
-				...rows.filter((row) => row.id !== id),
-			]);
-			searchSelection.current = null;
-			setSelected(id);
-		} catch {
-			if (mounted.current)
-				setError("Couldn't create a conversation. Try New conversation again.");
-		} finally {
-			creatingRef.current = false;
-			if (mounted.current) setCreating(false);
-		}
-	}, [temporary, loading]);
+	const create = useCallback(
+		async (turn?: FirstTurn) => {
+			if (creatingRef.current || loading) return;
+			creatingRef.current = true;
+			setCreating(true);
+			setError("");
+			try {
+				const id = await newChat(temporary);
+				if (!mounted.current) return;
+				request.current++;
+				pendingTurn.current = turn ? { ...turn, id } : null;
+				setListFailed(false);
+				setLoading(false);
+				setItems((rows) => [
+					{ id, title: "New conversation" },
+					...rows.filter((row) => row.id !== id),
+				]);
+				searchSelection.current = null;
+				setSelected(id);
+				if (narrowChat()) onToggleSidebar(false);
+			} catch {
+				if (mounted.current)
+					setError(
+						"Couldn't create a conversation. Try New conversation again.",
+					);
+			} finally {
+				creatingRef.current = false;
+				if (mounted.current) setCreating(false);
+			}
+		},
+		[temporary, loading, onToggleSidebar],
+	);
 
 	useEffect(() => {
 		function shortcut(event: KeyboardEvent) {
+			if (!active || event.isComposing) return;
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
 				event.preventDefault();
 				const search = document.getElementById("conversation-search");
@@ -1410,9 +1478,28 @@ function Conversations({
 		}
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);
-	}, [create, onToggleSidebar]);
+	}, [active, create, onToggleSidebar]);
 
 	const conversation = items.find((row) => row.id === selected);
+	// The mounted view has captured its one-time first turn; don't retain it for a later visit.
+	useEffect(() => {
+		if (selected && pendingTurn.current?.id === selected)
+			pendingTurn.current = null;
+	}, [selected]);
+	const listNotice = error ? (
+		<p className="chat-status-line" role="alert">
+			{error}{" "}
+			{listFailed && (
+				<button type="button" onClick={refresh}>
+					Reload list
+				</button>
+			)}
+		</p>
+	) : loading && !conversation ? (
+		<p className="chat-status-line" role="status">
+			Loading conversations…
+		</p>
+	) : null;
 	return (
 		<div
 			className={
@@ -1427,15 +1514,24 @@ function Conversations({
 				>
 					<div className="chat-sidebar-brand">
 						<WorkspaceMark />
-						<span className="brand-name">qevu</span>
+						<span className="brand-name">Qevu</span>
+						<button
+							type="button"
+							className="mobile-sidebar-close"
+							aria-label="Close history"
+							onClick={() => onToggleSidebar(false)}
+						>
+							<ChatGlyph name="close" />
+						</button>
 					</div>
 					<button
 						type="button"
 						className="new-chat-btn"
 						disabled={creating || loading}
-						onClick={create}
+						onClick={() => void create()}
 					>
-						New conversation
+						<ChatGlyph name="new" />
+						New chat
 					</button>
 					<ConversationSearch
 						temporary={temporary}
@@ -1446,19 +1542,15 @@ function Conversations({
 								items.some((item) => item.id === id) ? items : [row, ...items],
 							);
 							setSelected(id);
+							if (narrowChat()) onToggleSidebar(false);
 						}}
 					/>
 					<div className="chat-sidebar-header">
 						<h3>{temporary ? "Temporary conversations" : "Recent"}</h3>
 					</div>
-					{loading && <p role="status">Loading conversations…</p>}
-					{error && (
-						<p role="alert">
-							{error}{" "}
-							<button type="button" onClick={refresh}>
-								Reload list
-							</button>
-						</p>
+					{listNotice}
+					{!loading && !error && items.length === 0 && (
+						<p className="history-empty">No chats yet</p>
 					)}
 					<ul>
 						{items.map((row) => (
@@ -1469,6 +1561,7 @@ function Conversations({
 									onClick={() => {
 										searchSelection.current = row;
 										setSelected(row.id);
+										if (narrowChat()) onToggleSidebar(false);
 									}}
 								>
 									{row.title || "New conversation"}
@@ -1550,11 +1643,21 @@ function Conversations({
 							</span>
 						</button>
 						{!sidebarOpen && (
-							<div className="chat-heading-brand">
-								<WorkspaceMark />
-								<span className="brand-name">qevu</span>
-							</div>
+							<button
+								type="button"
+								className="collapsed-new-chat"
+								aria-label="New chat"
+								title="New chat"
+								disabled={creating || loading}
+								onClick={() => void create()}
+							>
+								<ChatGlyph name="new" />
+							</button>
 						)}
+						<div className="chat-workspace-label">
+							<span>Qevu</span>
+							<span className="workspace-type">Local</span>
+						</div>
 						<h2 id="chat-heading" className="sr-only">
 							Chat
 						</h2>
@@ -1631,16 +1734,23 @@ function Conversations({
 						)}
 					</div>
 				</div>
-				{temporary && (
+				{!sidebarOpen && listNotice}
+				{temporary && conversation && (
 					<p className="chat-temp-banner">
 						Temporary conversations are kept only for this session.
 					</p>
 				)}
-				{conversation ? (
+				{(conversation || (!loading && !listFailed)) && (
 					<ConversationView
-						key={conversation.id}
+						key={conversation?.id ?? "blank-workspace"}
+						conversation={conversation ?? blankConversation}
+						firstTurn={
+							pendingTurn.current?.id === conversation?.id
+								? (pendingTurn.current ?? undefined)
+								: undefined
+						}
+						onStart={create}
 						temporary={temporary}
-						conversation={conversation}
 						active={active}
 						refreshTitles={refresh}
 						selectedProjectId={selectedProjectId}
@@ -1649,22 +1759,6 @@ function Conversations({
 						onOpenSettings={onOpenSettings}
 						onOpenCitation={onOpenCitation}
 					/>
-				) : (
-					!loading &&
-					!error && (
-						<div className="chat-empty-state">
-							<WorkspaceIntro temporary={temporary} />
-							<p>Start a new conversation to send a message.</p>
-							<button
-								type="button"
-								className="new-chat-btn"
-								disabled={creating || loading}
-								onClick={create}
-							>
-								New conversation
-							</button>
-						</div>
-					)
 				)}
 			</div>
 		</div>
@@ -1693,7 +1787,13 @@ export function Chat({
 	onOpenCitation?: (citation: VerifiedCitation) => void;
 } = {}) {
 	const [temporary, setTemporary] = useState(false);
-	const [sidebarOpen, setSidebarOpen] = useState(true);
+	const [sidebarOpen, setSidebarOpen] = useState(() => !narrowChat());
+	useEffect(() => {
+		const media = window.matchMedia?.("(max-width: 45rem)");
+		const resize = () => setSidebarOpen(!media?.matches);
+		media?.addEventListener?.("change", resize);
+		return () => media?.removeEventListener?.("change", resize);
+	}, []);
 	return (
 		<section className="chat" aria-labelledby="chat-heading">
 			<Conversations

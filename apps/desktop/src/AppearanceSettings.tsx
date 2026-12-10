@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Reads a versioned local preference and accepts native radio selections.
+ * [INPUT]: Reads a versioned local preference and accepts keyboard-accessible theme swatch selections.
  * [OUTPUT]: AppearanceSettings applies the selected theme to the document root.
  * [POS]: The desktop shell mounts this control once to restore appearance at startup.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -48,7 +48,7 @@ export function AppearanceSettings() {
 			{choices.map((label) => {
 				const value = label.toLowerCase() as Appearance;
 				return (
-					<label key={value}>
+					<label key={value} data-appearance={value}>
 						<input
 							type="radio"
 							name={group}
@@ -56,7 +56,12 @@ export function AppearanceSettings() {
 							checked={appearance === value}
 							onChange={() => select(value)}
 						/>
-						{label}
+						<span className="appearance-sample" aria-hidden="true">
+							<i />
+							<b />
+							<em />
+						</span>
+						<span className="appearance-caption">{label}</span>
 					</label>
 				);
 			})}

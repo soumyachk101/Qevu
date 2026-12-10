@@ -1,10 +1,10 @@
 /**
  * [INPUT]: Active section selection, host metadata, project selection callbacks, and model/update status listeners.
- * [OUTPUT]: Dedicated full-window Settings workspace organized into Workspace, Capabilities, and System categories.
- * [POS]: Isolates configuration, downloads, tools, backups, voice, web retrieval, and updates from the primary Gemini chat view.
+ * [OUTPUT]: Responsive settings workspace with grouped sections, a mobile navigator, and persistent model management.
+ * [POS]: Isolates configuration, downloads, tools, backups, voice, web retrieval, and updates from the chat workspace.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { AudioLinesIcon } from "./AudioLinesIcon";
 import { BackupPanel } from "./BackupPanel";
@@ -17,7 +17,7 @@ import { ToolsPanel } from "./ToolsPanel";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { VoicePanel } from "./VoicePanel";
 import { WebPanel } from "./WebPanel";
-import { WorkspaceMark } from "./WorkspaceIntro";
+import "./settings-workspace.css";
 
 export type SettingsSection =
 	| "general"
@@ -186,6 +186,60 @@ const navGroups: ReadonlyArray<{
 	},
 ];
 
+const summaries: Record<SettingsSection, string> = {
+	general: "Make Qevu feel at home on this device.",
+	models:
+		"Manage the files Qevu uses for offline chat and image input. Downloads continue when you return to chat.",
+	projects:
+		"Give a conversation its own collection of documents. Answers can cite the pages and lines that informed them.",
+	tools:
+		"Choose which files Qevu can read and review each tool action before it runs.",
+	voice:
+		"Dictate and listen on this device. Voice never falls back to a cloud service.",
+	web: "Search for sources or read a page. Qevu asks before connecting and never sends your chat history.",
+	backup:
+		"Save an encrypted copy of your workspace or recover one from this device.",
+	updates: "Check for a Qevu release and choose when to restart.",
+};
+
+const settingsTopics: Record<
+	SettingsSection,
+	{ label: string; terms: string }
+> = {
+	general: {
+		label: "This device",
+		terms: "theme appearance light dark privacy storage about version",
+	},
+	models: {
+		label: "Model files",
+		terms: "download import gguf gemma vision projector image inference",
+	},
+	projects: {
+		label: "Local sources",
+		terms: "documents files citations indexing project library",
+	},
+	tools: {
+		label: "Read-only grants",
+		terms: "file access permissions approve revoke calculator date timezone",
+	},
+	voice: {
+		label: "Offline audio",
+		terms: "mic microphone speech dictation audio transcript read aloud tts",
+	},
+	web: {
+		label: "Ask before connecting",
+		terms: "internet network search provider url fetch page citations",
+	},
+	backup: {
+		label: "Encrypted archives",
+		terms: "export restore recovery database passphrase qvbak",
+	},
+	updates: {
+		label: "Release controls",
+		terms: "version latest restart github automatic launch upgrade check",
+	},
+};
+
 export function SettingsPage({
 	visible,
 	activeSection,
@@ -240,7 +294,65 @@ export function SettingsPage({
 	onWorkspaceRestored: () => void;
 }) {
 	const currentVersion =
-		hostState.kind === "ready" ? hostState.info.version : "0.2.2";
+		hostState.kind === "ready"
+			? hostState.info.version
+			: updateCheck?.currentVersion;
+	const group = navGroups.find((item) =>
+		item.items.some((section) => section.id === activeSection),
+	);
+	const title = group?.items.find(
+		(section) => section.id === activeSection,
+	)?.label;
+	const [settingsQuery, setSettingsQuery] = useState("");
+	const words = settingsQuery
+		.toLocaleLowerCase()
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean);
+	const filteredGroups = navGroups
+		.map((entry) => ({
+			...entry,
+			items: entry.items.filter(({ id, label }) => {
+				const searchable =
+					`${entry.group} ${label} ${settingsTopics[id].terms}`.toLocaleLowerCase();
+				return words.every((word) => searchable.includes(word));
+			}),
+		}))
+		.filter((entry) => entry.items.length > 0);
+	const firstMatch = filteredGroups[0]?.items[0];
+	const heading = useRef<HTMLHeadingElement>(null);
+	const pane = useRef<HTMLDivElement>(null);
+
+	useLayoutEffect(() => {
+		if (
+			!visible ||
+			!heading.current ||
+			!pane.current ||
+			heading.current.id !== `settings-title-${activeSection}`
+		)
+			return;
+		// Move both keyboard focus and the independent pane's scroll position.
+		// The compact navigator is a native select; leave focus there for arrow-key changes.
+		if (document.activeElement?.id !== "settings-section-select") {
+			heading.current.focus({ preventScroll: true });
+		}
+		pane.current.scrollTop = 0;
+	}, [visible, activeSection]);
+
+	function navigate(section: SettingsSection) {
+		setSettingsQuery("");
+		if (section === activeSection) {
+			heading.current?.focus({ preventScroll: true });
+		} else {
+			onSelectSection(section);
+		}
+	}
+
+	function close() {
+		setSettingsQuery("");
+		onClose();
+	}
+
 	const hasUpdate = Boolean(updateCheck?.updateAvailable);
 
 	return (
@@ -252,11 +364,11 @@ export function SettingsPage({
 				if (event.key !== "Escape") return;
 				const tag = (event.target as HTMLElement | null)?.tagName;
 				if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-				onClose();
+				close();
 			}}
 		>
 			<aside className="settings-nav" aria-label="Settings sections">
-				<button type="button" className="settings-back-btn" onClick={onClose}>
+				<button type="button" className="settings-back-btn" onClick={close}>
 					<svg
 						width="16"
 						height="16"
@@ -273,12 +385,72 @@ export function SettingsPage({
 					</svg>
 					Back to chat
 				</button>
-				<h2 className="settings-nav-title">
-					<WorkspaceMark />
-					Settings
-				</h2>
-				<nav className="settings-nav-groups">
-					{navGroups.map((group) => (
+				<h2 className="settings-nav-title">Settings</h2>
+				<div className="settings-compact-nav">
+					<label htmlFor="settings-section-select">Settings section</label>
+					<select
+						id="settings-section-select"
+						value={activeSection}
+						onChange={(event) =>
+							onSelectSection(event.target.value as SettingsSection)
+						}
+					>
+						{navGroups.map((group) => (
+							<optgroup key={group.group} label={group.group}>
+								{group.items.map((item) => (
+									<option key={item.id} value={item.id}>
+										{item.label}
+									</option>
+								))}
+							</optgroup>
+						))}
+					</select>
+				</div>
+				<form
+					className="settings-find"
+					aria-label="Settings search"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (firstMatch) navigate(firstMatch.id);
+					}}
+				>
+					<label htmlFor="settings-find-query" className="sr-only">
+						Find a setting
+					</label>
+					<svg
+						width="15"
+						height="15"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="1.8"
+						aria-hidden="true"
+					>
+						<circle cx="10" cy="10" r="6" />
+						<path d="m14.5 14.5 5 5" />
+					</svg>
+					<input
+						id="settings-find-query"
+						type="search"
+						placeholder="Find a setting"
+						value={settingsQuery}
+						onChange={(event) => setSettingsQuery(event.currentTarget.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape" && settingsQuery) {
+								event.preventDefault();
+								event.stopPropagation();
+								setSettingsQuery("");
+							}
+						}}
+					/>
+				</form>
+				<nav aria-label="Settings navigation" className="settings-nav-groups">
+					{!firstMatch && (
+						<p className="settings-find-empty" role="status">
+							No matching settings. Try “theme”, “backup”, or “voice”.
+						</p>
+					)}
+					{filteredGroups.map((group) => (
 						<div key={group.group} className="settings-nav-group">
 							<span className="settings-group-label">{group.group}</span>
 							<div className="settings-nav-list">
@@ -290,7 +462,7 @@ export function SettingsPage({
 										aria-current={
 											activeSection === section.id ? "page" : undefined
 										}
-										onClick={() => onSelectSection(section.id)}
+										onClick={() => navigate(section.id)}
 									>
 										{sectionIcon(section.id)}
 										<span>{section.label}</span>
@@ -306,102 +478,109 @@ export function SettingsPage({
 					))}
 				</nav>
 				<div className="settings-nav-footer">
-					<span className="settings-version-tag">qevu v{currentVersion}</span>
+					<span className="settings-version-tag">
+						Qevu {currentVersion ? `· v${currentVersion}` : "desktop"}
+					</span>
 				</div>
 			</aside>
-			<div className="settings-main">
-				<div
-					className={
-						activeSection === "general"
-							? "settings-panel"
-							: "settings-panel is-hidden"
-					}
-				>
+			<div className="settings-main" ref={pane}>
+				<div className="settings-panel">
 					<header className="settings-panel-header">
-						<span className="settings-panel-eyebrow">Workspace</span>
-						<h3>General</h3>
-						<p>Appearance, local data, and desktop runtime controls.</p>
-					</header>
-					<div className="settings-general-pills">
-						<span className="settings-chip">Local inference</span>
-						<span className="settings-chip">No telemetry</span>
-						<span className="settings-chip">
-							{hostState.kind === "ready"
-								? `${hostState.info.platform} (${hostState.info.arch})`
-								: "Desktop Native"}
+						<span className="settings-panel-eyebrow">
+							Settings <span aria-hidden="true">/</span> {group?.group}
 						</span>
-					</div>
-					<div className="settings-card">
-						<h4>Appearance</h4>
-						<p>Follow your system appearance or choose a theme for Qevu.</p>
-						<AppearanceSettings />
-					</div>
-					<div className="settings-card">
-						<div className="settings-card-split">
-							<div>
-								<h4>Desktop runtime</h4>
-								<output className="app-version-pill">
-									{hostState.kind === "loading" && "Reading desktop version…"}
-									{hostState.kind === "ready" &&
-										`${hostState.info.productName} ${hostState.info.version} · ${hostState.info.platform} (${hostState.info.arch})`}
-									{hostState.kind === "error" &&
-										"Couldn’t read the desktop version."}
-								</output>
+						<div className="settings-title-row">
+							<div className="settings-section-icon" aria-hidden="true">
+								{sectionIcon(activeSection)}
 							</div>
-							<div className="settings-card-actions">
-								{hostState.kind === "error" && (
-									<button type="button" onClick={onRetryHost}>
-										Try again
-									</button>
-								)}
-								<button
-									type="button"
-									onClick={() => void (onRestart ? onRestart() : restartApp())}
-								>
-									Restart app
+							<h3
+								id={`settings-title-${activeSection}`}
+								ref={heading}
+								tabIndex={-1}
+							>
+								{title}
+							</h3>
+							<span className="settings-context-tag">
+								{settingsTopics[activeSection].label}
+							</span>
+						</div>
+						<p>{summaries[activeSection]}</p>
+					</header>
+
+					<div
+						className="settings-card settings-general"
+						hidden={activeSection !== "general"}
+					>
+						<section className="pref-group" aria-label="Theme preferences">
+							<div className="pref-copy">
+								<h4>Appearance</h4>
+								<p>Choose a look, or let Qevu follow your system.</p>
+							</div>
+							<AppearanceSettings />
+						</section>
+						<section
+							className="pref-group"
+							aria-label="Local data and network access"
+						>
+							<h4>Privacy on this device</h4>
+							<div className="pref-row">
+								<div className="pref-copy">
+									<h5>Local storage</h5>
+									<p>
+										Your conversations, personal memory, and project indexes
+										stay under your user profile.
+									</p>
+								</div>
+							</div>
+							<div className="pref-row">
+								<div className="pref-copy">
+									<h5>Network access</h5>
+									<p>
+										Model downloads, web retrieval, and release checks can
+										connect to the internet.
+									</p>
+								</div>
+								<button type="button" onClick={() => onSelectSection("web")}>
+									Web settings
 								</button>
 							</div>
-						</div>
+						</section>
+						<section className="pref-group" aria-label="Desktop runtime">
+							<h4>About Qevu</h4>
+							<div className="pref-row">
+								<div className="pref-copy">
+									<h5>Desktop runtime</h5>
+									<output className="app-version-pill">
+										{hostState.kind === "loading" && "Reading desktop version…"}
+										{hostState.kind === "ready" &&
+											`${hostState.info.productName} ${hostState.info.version} · ${hostState.info.platform} (${hostState.info.arch})`}
+										{hostState.kind === "error" &&
+											"Couldn’t read the desktop version."}
+									</output>
+								</div>
+								<div className="settings-card-actions">
+									{hostState.kind === "error" && (
+										<button type="button" onClick={onRetryHost}>
+											Try again
+										</button>
+									)}
+									<button
+										type="button"
+										disabled={updateRestarting || updateInstalling}
+										onClick={() =>
+											void (onRestart ? onRestart() : restartApp())
+										}
+									>
+										{updateRestarting ? "Restarting…" : "Restart app"}
+									</button>
+								</div>
+							</div>
+						</section>
 					</div>
-					<div className="settings-card">
-						<h4>Local data and network access</h4>
-						<p>
-							Conversations, project indexes, and personal memory are stored
-							locally under your user profile. Model downloads, optional web
-							retrieval, and release checks use the network.
-						</p>
-					</div>
-				</div>
-				<div
-					className={
-						activeSection === "models"
-							? "settings-panel"
-							: "settings-panel is-hidden"
-					}
-				>
-					<header className="settings-panel-header">
-						<span className="settings-panel-eyebrow">Workspace</span>
-						<h3>Local models</h3>
-						<p>
-							Manage pinned GGUF artifacts for offline chat and optional vision
-							understanding. Active downloads keep running if you return to
-							chat.
-						</p>
-					</header>
-					<div className="settings-card">
+					<div className="settings-card" hidden={activeSection !== "models"}>
 						<ModelManager onTextStatus={onTextModelStatus} />
 					</div>
-				</div>
-				{activeSection === "projects" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Workspace</span>
-							<h3>Projects &amp; sources</h3>
-							<p>
-								Index local documents for grounded replies with verified page
-								and line citations.
-							</p>
-						</header>
+					{activeSection === "projects" && (
 						<div className="settings-card">
 							<Projects
 								selectedProjectId={selectedProjectId}
@@ -410,81 +589,31 @@ export function SettingsPage({
 								onClearCitationTarget={onClearCitationTarget}
 							/>
 						</div>
-					</div>
-				)}
-				{activeSection === "tools" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Capabilities</span>
-							<h3>Tools &amp; permissions</h3>
-							<p>
-								Approve deterministic local tools and control individual
-								read-only file access.
-							</p>
-						</header>
+					)}
+					{activeSection === "tools" && (
 						<div className="settings-card">
 							<ToolsPanel />
 						</div>
-					</div>
-				)}
-				{activeSection === "voice" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Capabilities</span>
-							<h3>Voice (offline)</h3>
-							<p>
-								Push-to-talk local audio capture and speech synthesis with zero
-								cloud fallback.
-							</p>
-						</header>
+					)}
+					{visible && activeSection === "voice" && (
 						<div className="settings-card">
 							<VoicePanel />
 						</div>
-					</div>
-				)}
-				{activeSection === "web" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Capabilities</span>
-							<h3>Web retrieval</h3>
-							<p>
-								Optional web search and sanitized URL reading. Off by default
-								and confirmed before every connection.
-							</p>
-						</header>
+					)}
+					{activeSection === "web" && (
 						<div className="settings-card">
 							<WebPanel />
 						</div>
-					</div>
-				)}
-				{activeSection === "backup" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">System</span>
-							<h3>Backup &amp; recovery</h3>
-							<p>
-								Export encrypted workspace archives (Argon2id +
-								XChaCha20-Poly1305) or restore safely from disk.
-							</p>
-						</header>
+					)}
+					{activeSection === "backup" && (
 						<div className="settings-card">
 							<BackupPanel onRestored={onWorkspaceRestored} />
 						</div>
-					</div>
-				)}
-				{activeSection === "updates" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">System</span>
-							<h3>Updates &amp; restart</h3>
-							<p>
-								Auto-detect new GitHub Releases, verify SHA-256 checksums, and
-								update and restart in one click.
-							</p>
-						</header>
+					)}
+					{activeSection === "updates" && (
 						<div className="settings-card">
 							<UpdatesPanel
-								currentVersion={currentVersion}
+								currentVersion={currentVersion ?? ""}
 								checkResult={updateCheck}
 								installResult={installResult}
 								checking={updateChecking}
@@ -500,8 +629,8 @@ export function SettingsPage({
 								onUpdateFound={onUpdateFound}
 							/>
 						</div>
-					</div>
-				)}
+					)}
+				</div>
 			</div>
 		</section>
 	);

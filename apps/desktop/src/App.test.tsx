@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [INPUT]: React DOM renders App with an explicitly mocked IPC transport.
- * [OUTPUT]: Tests metadata retry, separation of main Gemini chat workspace vs Settings page, and tab/Escape navigation.
+ * [OUTPUT]: Tests metadata retry, separation of chat workspace vs Settings page, and tab/Escape navigation.
  * [POS]: Renderer interaction test at the native command boundary.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -42,9 +42,12 @@ it("retries failed IPC and keeps model downloads off the main chat page", async 
 		platform: "windows",
 		arch: "x86_64",
 	};
-	vi.mocked(invoke)
-		.mockRejectedValueOnce(new Error("IPC unavailable"))
-		.mockResolvedValueOnce(fixture);
+	let appInfoRequests = 0;
+	vi.mocked(invoke).mockImplementation(async (command) => {
+		if (command !== "app_info") return [];
+		if (++appInfoRequests === 1) throw new Error("IPC unavailable");
+		return fixture;
+	});
 	try {
 		await act(async () => root.render(<App />));
 		const button = Array.from(container.querySelectorAll("button")).find(
@@ -66,7 +69,7 @@ it("retries failed IPC and keeps model downloads off the main chat page", async 
 				.querySelector(".settings-view")
 				?.classList.contains("is-hidden"),
 		).toBe(true);
-		expect(container.textContent).not.toContain("Try again");
+		expect(container.querySelector(".host-error-banner")).toBeNull();
 		expect(container.querySelector(".header-update-btn")).toBeNull();
 		expect(
 			vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "app_info"),

@@ -85,7 +85,7 @@ it("shows recording indicator, previews transcript on stop, and discards on canc
 	await act(async () => root.render(<VoicePanel />));
 	await act(async () => control("Start voice input").click());
 	expect(container.querySelector('[role="status"]')?.textContent).toContain(
-		"Recording active (volatile memory only)",
+		"Recording is active. Audio stays in memory.",
 	);
 
 	await act(async () => control("Stop and preview").click());
@@ -98,4 +98,37 @@ it("shows recording indicator, previews transcript on stop, and discards on canc
 	await act(async () => control("Cancel recording").click());
 	expect(container.querySelector('[role="status"]')).toBeNull();
 	expect(container.querySelector("#voice-transcript-preview")).toBeNull();
+});
+
+it("discards a recording started in Settings when its screen closes", async () => {
+	native.mockImplementation(async (cmd) =>
+		cmd === "voice_capabilities"
+			? {
+					sttAvailable: true,
+					ttsAvailable: false,
+					recording: false,
+					reason: "",
+					cloudFallbackBlocked: true,
+					alwaysListening: false,
+				}
+			: undefined,
+	);
+	await act(async () => root.render(<VoicePanel />));
+	await act(async () => control("Start voice input").click());
+	await act(async () => root.render(null));
+	expect(native).toHaveBeenCalledWith("voice_cancel_recording");
+});
+
+it("does not cancel a recording it did not start", async () => {
+	native.mockResolvedValue({
+		sttAvailable: true,
+		ttsAvailable: false,
+		recording: true,
+		reason: "",
+		cloudFallbackBlocked: true,
+		alwaysListening: false,
+	});
+	await act(async () => root.render(<VoicePanel />));
+	await act(async () => root.render(null));
+	expect(native).not.toHaveBeenCalledWith("voice_cancel_recording");
 });
