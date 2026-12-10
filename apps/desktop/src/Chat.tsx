@@ -4,6 +4,7 @@
  * [POS]: Each conversation view owns its draft and retires its channel when the selection changes.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { WorkspaceIntro, WorkspaceMark } from "./WorkspaceIntro";
 import {
 	type CSSProperties,
 	lazy,
@@ -846,36 +847,7 @@ function ConversationView({
 									<p role="status">Loading messages…</p>
 								) : (
 									<>
-										<span className="chat-hero-badge">On-Device AI</span>
-										<div className="chat-empty-heading">
-											<span className="qevu-emblem" aria-hidden="true">
-												<svg
-													className="assistant-sparkle emblem-main"
-													width="28"
-													height="28"
-													viewBox="0 0 24 24"
-													fill="currentColor"
-													aria-hidden="true"
-												>
-													<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
-												</svg>
-												<svg
-													className="emblem-glint"
-													width="13"
-													height="13"
-													viewBox="0 0 24 24"
-													fill="currentColor"
-													aria-hidden="true"
-												>
-													<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
-												</svg>
-											</span>
-											<h4>Hello, ready when you are</h4>
-										</div>
-										<p>
-											Everything runs locally on your Mac. No cloud account or
-											usage limits.
-										</p>
+										<WorkspaceIntro temporary={temporary} />
 										{needsModelSetup && onOpenSettings && (
 											<button
 												type="button"
@@ -961,6 +933,22 @@ function ConversationView({
 														)}
 													</span>
 													<span className="starter-prompt-text">{prompt}</span>
+													<svg
+														className="starter-prompt-arrow"
+														viewBox="0 0 16 16"
+														width="16"
+														height="16"
+														fill="none"
+														aria-hidden="true"
+													>
+														<path
+															d="M4 12 12 4M6 4h6v6"
+															stroke="currentColor"
+															strokeWidth="1.5"
+															strokeLinecap="round"
+															strokeLinejoin="round"
+														/>
+													</svg>
 												</button>
 											))}
 										</div>
@@ -1438,16 +1426,7 @@ function Conversations({
 					aria-label="Conversation history"
 				>
 					<div className="chat-sidebar-brand">
-						<svg
-							className="brand-sparkle"
-							width="20"
-							height="20"
-							viewBox="0 0 24 24"
-							fill="currentColor"
-							aria-hidden="true"
-						>
-							<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
-						</svg>
+						<WorkspaceMark />
 						<span className="brand-name">qevu</span>
 					</div>
 					<button
@@ -1572,16 +1551,7 @@ function Conversations({
 						</button>
 						{!sidebarOpen && (
 							<div className="chat-heading-brand">
-								<svg
-									className="brand-sparkle"
-									width="18"
-									height="18"
-									viewBox="0 0 24 24"
-									fill="currentColor"
-									aria-hidden="true"
-								>
-									<path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z" />
-								</svg>
+								<WorkspaceMark />
 								<span className="brand-name">qevu</span>
 							</div>
 						)}
@@ -1683,7 +1653,7 @@ function Conversations({
 					!loading &&
 					!error && (
 						<div className="chat-empty-state">
-							<h4>No active conversation</h4>
+							<WorkspaceIntro temporary={temporary} />
 							<p>Start a new conversation to send a message.</p>
 							<button
 								type="button"

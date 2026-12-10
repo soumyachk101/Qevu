@@ -1,41 +1,40 @@
 /**
  * [INPUT]: System palette defaults and root layout tokens paired with appearance.css.
- * [OUTPUT]: Full-height Gemini-style chat workspace, dedicated Settings page, and responsive layouts.
+ * [OUTPUT]: Full-height chat workspace, dedicated Settings page, and responsive layouts.
  * [POS]: Master desktop stylesheet imported first by main.tsx.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 :root {
 	color-scheme: light dark;
-	--bg-shell: #f3f4f8;
-	--surface: #fcfcfd;
+	--bg-shell: #eceee5;
+	--surface: #f7f8f2;
 	--surface-elevated: #ffffff;
-	--surface-subtle: #ebedf3;
+	--surface-subtle: #e7eadf;
 	--composer-bg: #ffffff;
-	--user-bubble: #eef2ff;
-	--text: #111318;
-	--secondary: #5e6675;
-	--accent: #2563eb;
+	--user-bubble: #e8eedb;
+	--text: #21271e;
+	--secondary: #535d4e;
+	--accent: #37602f;
 	--accent-contrast: #ffffff;
-	--divider: #e3e6ee;
-	--border-subtle: rgba(15, 23, 42, 0.08);
-	--border-hover: rgba(15, 23, 42, 0.16);
-	--border-strong: rgba(15, 23, 42, 0.24);
-	--composer-border: rgba(15, 23, 42, 0.11);
-	--sidebar-edge: rgba(15, 23, 42, 0.075);
+	--divider: #d9dfd1;
+	--border-subtle: #dce1d6;
+	--border-hover: #b8c3b1;
+	--border-strong: #8b9983;
+	--composer-border: #cdd6c6;
+	--sidebar-edge: #d5ddcf;
 	--sheen-top: rgba(255, 255, 255, 0.9);
-	--greeting-end: #1e40af;
-	--sparkle-secondary: #60a5fa;
-	--focus-ring: rgba(37, 99, 235, 0.18);
-	--voice-glow: rgba(37, 99, 235, 0.14);
-	--aura: rgba(37, 99, 235, 0.065);
+
+	--focus-ring: rgb(55 96 47 / 20%);
+	--voice-glow: rgb(55 96 47 / 12%);
+
 	--error-text: #b91c1c;
 	--success-bg: rgba(16, 185, 129, 0.12);
 	--success-text: #047857;
 	--warning-bg: rgba(245, 158, 11, 0.14);
 	--warning-text: #b45309;
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-	--selection: rgba(37, 99, 235, 0.12);
-	--selection-text: #1d4ed8;
+	--selection: #e0e9d5;
+	--selection-text: #294a22;
 	--shadow-composer:
 		0 12px 32px -8px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.05),
 		inset 0 1px 0 var(--sheen-top);
@@ -51,35 +50,34 @@
 
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
-		--bg-shell: #111318;
-		--surface: #0b0c10;
-		--surface-elevated: #171a21;
-		--surface-subtle: #1c2029;
-		--composer-bg: #13161d;
-		--user-bubble: #1a2130;
-		--text: #f3f5f8;
-		--secondary: #98a2b3;
-		--accent: #82b1ff;
-		--accent-contrast: #06142e;
-		--divider: rgba(255, 255, 255, 0.08);
-		--border-subtle: rgba(255, 255, 255, 0.085);
-		--border-hover: rgba(255, 255, 255, 0.16);
-		--border-strong: rgba(255, 255, 255, 0.24);
-		--composer-border: rgba(255, 255, 255, 0.11);
-		--sidebar-edge: rgba(255, 255, 255, 0.075);
+		--bg-shell: #151915;
+		--surface: #111411;
+		--surface-elevated: #1c211c;
+		--surface-subtle: #252d25;
+		--composer-bg: #1a201a;
+		--user-bubble: #252f24;
+		--text: #eff3e9;
+		--secondary: #a9b4a6;
+		--accent: #c2e19a;
+		--accent-contrast: #1c2716;
+		--divider: #2b352b;
+		--border-subtle: #30392f;
+		--border-hover: #53614e;
+		--border-strong: #76856d;
+		--composer-border: #384534;
+		--sidebar-edge: #293328;
 		--sheen-top: rgba(255, 255, 255, 0.07);
-		--greeting-end: #eef2ff;
-		--sparkle-secondary: #60a5fa;
-		--focus-ring: rgba(130, 177, 255, 0.24);
-		--voice-glow: rgba(130, 177, 255, 0.16);
-		--aura: rgba(96, 165, 250, 0.1);
+
+		--focus-ring: rgb(194 225 154 / 23%);
+		--voice-glow: rgb(194 225 154 / 15%);
+
 		--error-text: #fca5a5;
 		--success-bg: rgba(52, 211, 153, 0.13);
 		--success-text: #6ee7b7;
 		--warning-bg: rgba(251, 191, 36, 0.13);
 		--warning-text: #fcd34d;
-		--selection: rgba(130, 177, 255, 0.16);
-		--selection-text: #d7e6ff;
+		--selection: #263524;
+		--selection-text: #d7edc2;
 		--shadow-composer:
 			0 18px 42px -10px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.4),
 			inset 0 1px 0 var(--sheen-top);
@@ -151,55 +149,13 @@ main.app-shell {
 	display: grid;
 }
 
-.brand-sparkle,
 .assistant-sparkle {
 	color: var(--accent);
 	flex: none;
 }
 
-.qevu-emblem {
-	position: relative;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-}
-
-.emblem-main {
-	animation: sparkle-float 4.2s ease-in-out infinite;
-}
-
-.emblem-glint {
-	position: absolute;
-	inset-block-start: -0.2rem;
-	inset-inline-end: -0.32rem;
-	color: var(--sparkle-secondary);
-	animation: glint-twinkle 3s ease-in-out infinite;
-}
-
 .assistant-sparkle.is-thinking {
 	animation: sparkle-think 1.6s ease-in-out infinite;
-}
-
-@keyframes sparkle-float {
-	0%,
-	100% {
-		transform: translateY(0) scale(1);
-	}
-	50% {
-		transform: translateY(-2.5px) scale(1.06);
-	}
-}
-
-@keyframes glint-twinkle {
-	0%,
-	100% {
-		opacity: 0.45;
-		transform: scale(0.8) rotate(0deg);
-	}
-	50% {
-		opacity: 1;
-		transform: scale(1.12) rotate(18deg);
-	}
 }
 
 @keyframes sparkle-think {
@@ -290,7 +246,7 @@ button:disabled {
 	outline-offset: 2px;
 }
 
-/* ---------------- Primary Chat View (Gemini Workspace) ---------------- */
+/* ---------------- Primary Chat Workspace ---------------- */
 .chat {
 	display: flex;
 	flex-direction: column;
@@ -469,9 +425,7 @@ button:disabled {
 	flex-direction: column;
 	min-block-size: 0;
 	min-inline-size: 0;
-	background:
-		radial-gradient(54rem 24rem at 50% -6%, var(--aura), transparent 72%),
-		var(--surface);
+	background: var(--surface);
 }
 
 .chat-heading {
@@ -894,12 +848,6 @@ button:disabled {
 	color: var(--secondary);
 }
 
-.chat-empty-heading {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.6rem;
-}
-
 .chat-empty-state h4 {
 	margin: 0;
 	padding-bottom: 0.06em;
@@ -907,14 +855,7 @@ button:disabled {
 	font-weight: 500;
 	letter-spacing: -0.03em;
 	line-height: 1.18;
-	background: linear-gradient(
-		105deg,
-		var(--accent) 0%,
-		var(--greeting-end) 85%
-	);
-	-webkit-background-clip: text;
-	background-clip: text;
-	color: transparent;
+	color: var(--text);
 }
 
 .chat-empty-state p {
@@ -2177,8 +2118,6 @@ button:active:enabled {
 	.starter-prompt-btn,
 	.message,
 	.scroll-to-bottom,
-	.emblem-main,
-	.emblem-glint,
 	.assistant-sparkle.is-thinking,
 	.typing-dots > .typing-dot,
 	.voice-live-bar,

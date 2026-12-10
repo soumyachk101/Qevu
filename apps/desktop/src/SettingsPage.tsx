@@ -17,6 +17,7 @@ import { ToolsPanel } from "./ToolsPanel";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { VoicePanel } from "./VoicePanel";
 import { WebPanel } from "./WebPanel";
+import { WorkspaceMark } from "./WorkspaceIntro";
 
 export type SettingsSection =
 	| "general"
@@ -272,7 +273,10 @@ export function SettingsPage({
 					</svg>
 					Back to chat
 				</button>
-				<h2 className="settings-nav-title">Settings</h2>
+				<h2 className="settings-nav-title">
+					<WorkspaceMark />
+					Settings
+				</h2>
 				<nav className="settings-nav-groups">
 					{navGroups.map((group) => (
 						<div key={group.group} className="settings-nav-group">
@@ -316,14 +320,11 @@ export function SettingsPage({
 					<header className="settings-panel-header">
 						<span className="settings-panel-eyebrow">Workspace</span>
 						<h3>General</h3>
-						<p>
-							Theme preferences, on-device privacy guarantees, and desktop
-							runtime controls.
-						</p>
+						<p>Appearance, local data, and desktop runtime controls.</p>
 					</header>
 					<div className="settings-general-pills">
-						<span className="settings-chip">100% On-Device</span>
-						<span className="settings-chip">Zero Telemetry</span>
+						<span className="settings-chip">Local inference</span>
+						<span className="settings-chip">No telemetry</span>
 						<span className="settings-chip">
 							{hostState.kind === "ready"
 								? `${hostState.info.platform} (${hostState.info.arch})`
@@ -332,7 +333,7 @@ export function SettingsPage({
 					</div>
 					<div className="settings-card">
 						<h4>Appearance</h4>
-						<p>Match macOS appearance or pin light and dark surfaces.</p>
+						<p>Follow your system appearance or choose a theme for Qevu.</p>
 						<AppearanceSettings />
 					</div>
 					<div className="settings-card">
@@ -363,12 +364,11 @@ export function SettingsPage({
 						</div>
 					</div>
 					<div className="settings-card">
-						<h4>Privacy guarantee</h4>
+						<h4>Local data and network access</h4>
 						<p>
 							Conversations, project indexes, and personal memory are stored
-							locally under your user profile. Network requests never leave your
-							device unless you explicitly confirm a model download, web query,
-							or update check.
+							locally under your user profile. Model downloads, optional web
+							retrieval, and release checks use the network.
 						</p>
 					</div>
 				</div>

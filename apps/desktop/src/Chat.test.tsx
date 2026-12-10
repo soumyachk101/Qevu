@@ -737,3 +737,28 @@ it("shows inline voice notice instead of redirecting when dictation is unavailab
 	await act(async () => control("Voice settings").click());
 	expect(onOpenSettings).toHaveBeenCalledWith("voice");
 });
+
+it("uses a private-session welcome without changing how new chats are created", async () => {
+	await act(async () => root.render(<Chat />));
+	expect(container.querySelector(".workspace-intro h4")?.textContent).toBe(
+		"A space to think.",
+	);
+	const temporaryToggle = container.querySelector<HTMLInputElement>(
+		'.chat-heading input[type="checkbox"]',
+	);
+	if (!temporaryToggle) throw new Error("Missing temporary mode toggle");
+	await act(async () => temporaryToggle.click());
+	expect(container.querySelector(".workspace-intro h4")?.textContent).toBe(
+		"Start with a clean slate.",
+	);
+	expect(container.querySelector(".workspace-intro p")?.textContent).toContain(
+		"not saved to your history",
+	);
+	const start = container.querySelector<HTMLButtonElement>(
+		".chat-main .new-chat-btn",
+	);
+	if (!start) throw new Error("Missing welcome action");
+	await act(async () => start.click());
+	expect(native).toHaveBeenCalledWith("chat_new", { temporary: true });
+	expect(container.querySelector(".composer")).not.toBeNull();
+});

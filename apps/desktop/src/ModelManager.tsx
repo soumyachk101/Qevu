@@ -310,7 +310,7 @@ export function ModelManager({
 	return (
 		<section className="models" aria-labelledby="models-title">
 			<div className="models-heading">
-				<h2 id="models-title">Local models</h2>
+				<h2 id="models-title">Model inventory</h2>
 				<button type="button" disabled={loading} onClick={refresh}>
 					Refresh status
 				</button>
