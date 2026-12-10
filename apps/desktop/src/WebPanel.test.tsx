@@ -106,3 +106,17 @@ it("displays citations with URL and timestamp and handles consent denial and off
 	expect(container.textContent).toContain("2026-12-06T12:01:00Z");
 	expect(container.textContent).toContain("Untrusted clean excerpt");
 });
+
+it("explains an empty successful search without connecting on open", async () => {
+	native.mockResolvedValue([]);
+	await act(async () => root.render(<WebPanel />));
+	expect(native).not.toHaveBeenCalled();
+	const input = container.querySelector<HTMLInputElement>("#web-search-query");
+	if (!input) throw new Error("Missing search input");
+	await act(async () => setInput(input, "no matching sources"));
+	await act(async () => input.form?.requestSubmit());
+	expect(container.querySelector('[role="status"]')?.textContent).toContain(
+		"No sources found",
+	);
+	expect(container.querySelector('[role="alert"]')).toBeNull();
+});

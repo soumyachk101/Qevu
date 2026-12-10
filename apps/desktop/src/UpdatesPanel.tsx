@@ -1,9 +1,10 @@
 /**
  * [INPUT]: Host version string, optional shared updater state, and auto-detect/restart callbacks.
- * [OUTPUT]: Clean Settings updater UI with auto-detect preference and single-click Update & Restart button.
+ * [OUTPUT]: Installed release, actual check state, launch preference, and verified update actions.
  * [POS]: Mounted in SettingsPage -> Updates & restart; keeps downloads SHA-256 verified before install.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { SettingsNotice } from "./SettingsNotice";
 import { useState } from "react";
 import {
 	checkAppUpdates,
@@ -164,71 +165,79 @@ export function UpdatesPanel({
 	const busy = checking || updating || restarting;
 
 	return (
-		<section className="updates-panel" aria-label="App updates and restart">
-			<div className="updates-status-row">
-				<div className="updates-version-block">
-					<div className="updates-version-heading">
-						<h4>Qevu v{currentVersion}</h4>
-						<span
-							className={
-								checkResult?.updateAvailable
-									? "updates-status-pill is-available"
-									: "updates-status-pill"
-							}
-						>
-							{checking
-								? "Checking…"
-								: checkResult?.updateAvailable
-									? `v${checkResult.latestVersion} ready`
-									: "Up to date"}
-						</span>
+		<section
+			className="updates-panel pref-stack"
+			aria-label="App updates and restart"
+		>
+			<div className="pref-group">
+				<h4 id="settings-installed-heading" tabIndex={-1}>
+					Installed version
+				</h4>
+				<div className="updates-status-row">
+					<div className="updates-version-block">
+						<div className="updates-version-heading">
+							<h4>
+								{currentVersion ? `Qevu v${currentVersion}` : "Qevu desktop"}
+							</h4>
+							<span
+								className={
+									checkResult?.updateAvailable
+										? "updates-status-pill is-available"
+										: "updates-status-pill"
+								}
+							>
+								{checking
+									? "Checking…"
+									: checkResult?.updateAvailable
+										? `v${checkResult.latestVersion} ready`
+										: checkResult?.tag
+											? "Up to date"
+											: checkResult
+												? "No published release"
+												: "Not checked yet"}
+							</span>
+						</div>
+						<p>
+							Verified releases from <code>github.com/soumyachk101/Qevu</code>
+						</p>
 					</div>
-					<p>
-						Verified releases from <code>github.com/soumyachk101/Qevu</code>
-					</p>
-				</div>
-				<div className="updates-primary-actions">
-					<button
-						type="button"
-						disabled={busy}
-						onClick={() => void handleCheck()}
-					>
-						{checking ? "Checking…" : "Check now"}
-					</button>
-					<button
-						type="button"
-						disabled={busy}
-						onClick={() => void handleRestart()}
-					>
-						{restarting ? "Restarting…" : "Restart"}
-					</button>
+					<div className="updates-primary-actions">
+						<button
+							type="button"
+							disabled={busy}
+							onClick={() => void handleCheck()}
+						>
+							{checking ? "Checking…" : "Check now"}
+						</button>
+						<button
+							type="button"
+							disabled={busy}
+							onClick={() => void handleRestart()}
+						>
+							{restarting ? "Restarting…" : "Restart"}
+						</button>
+					</div>
 				</div>
 			</div>
-
 			{onToggleAutoCheck && (
-				<label className="updates-auto-toggle">
+				<label className="updates-auto-toggle pref-row">
 					<input
 						type="checkbox"
+						id="settings-check-on-launch"
 						checked={autoCheck}
 						onChange={(event) => onToggleAutoCheck(event.target.checked)}
 					/>
 					<span>
-						Automatically detect new updates on launch (shows an Update button
-						in chat when ready)
+						<strong>Check on launch</strong>
+						<small>
+							Show an update in chat when a new release is available.
+						</small>
 					</span>
 				</label>
 			)}
 
-			{notice && (
-				<p className="updates-notice" role="status">
-					{notice}
-				</p>
-			)}
-			{error && (
-				<p className="updates-error" role="alert">
-					{error}
-				</p>
-			)}
+			{notice && <SettingsNotice>{notice}</SettingsNotice>}
+			{error && <SettingsNotice kind="error">{error}</SettingsNotice>}
 
 			{checkResult?.updateAvailable && (
 				<div className="updates-release-card">

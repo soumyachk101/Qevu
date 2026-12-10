@@ -1,9 +1,10 @@
 /**
  * [INPUT]: Native encrypted backup commands and user-supplied archive names and passphrases.
- * [OUTPUT]: Password-protected local workspace export and verified staged restore UI.
+ * [OUTPUT]: Separate archive creation and staged restore forms, with clear empty and progress states.
  * [POS]: Never logs passphrases or modifies the live workspace before backup verification succeeds.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { SettingsNotice } from "./SettingsNotice";
 import { useCallback, useEffect, useState } from "react";
 import {
 	type BackupEntry,
@@ -18,7 +19,11 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 	const [exportPassphrase, setExportPassphrase] = useState("");
 	const [selectedArchive, setSelectedArchive] = useState("");
 	const [restorePassphrase, setRestorePassphrase] = useState("");
-	const [busy, setBusy] = useState(false);
+	const [operation, setOperation] = useState<"export" | "restore" | null>(null);
+	const busy = operation !== null;
+	const [inventory, setInventory] = useState<"loading" | "ready" | "error">(
+		"loading",
+	);
 	const [status, setStatus] = useState("");
 	const [error, setError] = useState("");
 
@@ -26,12 +31,14 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 		try {
 			const rows = await listBackups();
 			setBackups(rows);
+			setInventory("ready");
 			setSelectedArchive((prev) =>
 				rows.some((r) => r.archiveName === prev)
 					? prev
 					: (rows[0]?.archiveName ?? ""),
 			);
 		} catch {
+			setInventory("error");
 			setError("Couldn’t inspect local backup archives.");
 		}
 	}, []);
@@ -43,7 +50,7 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 	async function handleExport(event: React.FormEvent) {
 		event.preventDefault();
 		if (busy) return;
-		setBusy(true);
+		setOperation("export");
 		setError("");
 		setStatus("");
 		try {
@@ -63,14 +70,14 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 						: "Couldn’t create encrypted backup.",
 			);
 		} finally {
-			setBusy(false);
+			setOperation(null);
 		}
 	}
 
 	async function handleRestore(event: React.FormEvent) {
 		event.preventDefault();
 		if (busy || !selectedArchive) return;
-		setBusy(true);
+		setOperation("restore");
 		setError("");
 		setStatus("");
 		try {
@@ -89,18 +96,22 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 						: "Restore failed; existing workspace was preserved.",
 			);
 		} finally {
-			setBusy(false);
+			setOperation(null);
 		}
 	}
 
 	return (
-		<section aria-label="Workspace backup and recovery">
-			<h2>Backup &amp; recovery</h2>
-			<p>
-				Encrypted backups use Argon2id + XChaCha20-Poly1305 and exclude model
-				weights and secrets.
-			</p>
-			<form onSubmit={handleExport}>
+		<section className="pref-stack" aria-label="Workspace backup and recovery">
+			<form className="pref-group pref-form" onSubmit={handleExport}>
+				<div className="pref-copy">
+					<h4 id="settings-export-heading" tabIndex={-1}>
+						Create an archive
+					</h4>
+					<p>
+						Save your workspace with a passphrase. Model weights and secrets are
+						not included.
+					</p>
+				</div>
 				<label htmlFor="backup-archive-name">Backup file name</label>
 				<input
 					id="backup-archive-name"
@@ -114,6 +125,7 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 				</label>
 				<input
 					id="backup-export-passphrase"
+					autoComplete="new-password"
 					type="password"
 					value={exportPassphrase}
 					disabled={busy}
@@ -123,10 +135,22 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 					type="submit"
 					disabled={busy || !archiveName.trim() || exportPassphrase.length < 8}
 				>
-					Create encrypted backup
+					{operation === "export"
+						? "Creating backup…"
+						: "Create encrypted backup"}
 				</button>
 			</form>
-			<form onSubmit={handleRestore}>
+			<form className="pref-group pref-form" onSubmit={handleRestore}>
+				<div className="pref-copy">
+					<h4 id="settings-restore-heading" tabIndex={-1}>
+						Restore from backup
+					</h4>
+					<p>Use the passphrase you created the archive with.</p>
+					<SettingsNotice kind="warning" live={false}>
+						Restoring replaces your current workspace after the archive is
+						verified.
+					</SettingsNotice>
+				</div>
 				<label htmlFor="backup-restore-select">Restore archive</label>
 				<select
 					id="backup-restore-select"
@@ -135,7 +159,13 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 					onChange={(e) => setSelectedArchive(e.target.value)}
 				>
 					{backups.length === 0 ? (
-						<option value="">No backups found</option>
+						<option value="">
+							{inventory === "loading"
+								? "Checking archives…"
+								: inventory === "error"
+									? "Archive list unavailable"
+									: "No backups found"}
+						</option>
 					) : (
 						backups.map((entry) => (
 							<option key={entry.archiveName} value={entry.archiveName}>
@@ -147,6 +177,7 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 				<label htmlFor="backup-restore-passphrase">Restore passphrase</label>
 				<input
 					id="backup-restore-passphrase"
+					autoComplete="off"
 					type="password"
 					value={restorePassphrase}
 					disabled={busy || !selectedArchive}
@@ -156,11 +187,11 @@ export function BackupPanel({ onRestored }: { onRestored?: () => void }) {
 					type="submit"
 					disabled={busy || !selectedArchive || restorePassphrase.length < 8}
 				>
-					Restore verified backup
+					{operation === "restore" ? "Restoring…" : "Restore verified backup"}
 				</button>
 			</form>
-			{status && <p role="status">{status}</p>}
-			{error && <p role="alert">{error}</p>}
+			{status && <SettingsNotice kind="success">{status}</SettingsNotice>}
+			{error && <SettingsNotice kind="error">{error}</SettingsNotice>}
 		</section>
 	);
 }

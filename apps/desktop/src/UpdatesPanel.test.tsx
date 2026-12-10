@@ -86,3 +86,11 @@ it("checks GitHub releases and completes one-click Update & Restart", async () =
 	});
 	expect(invoke).toHaveBeenCalledWith("app_restart");
 });
+
+it("does not imply the installed version is current before a check", async () => {
+	await act(async () => root.render(<UpdatesPanel currentVersion="0.2.1" />));
+	expect(container.querySelector(".updates-status-pill")?.textContent).toBe(
+		"Not checked yet",
+	);
+	expect(invoke).not.toHaveBeenCalled();
+});

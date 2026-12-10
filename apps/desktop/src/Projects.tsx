@@ -1,6 +1,6 @@
 /**
  * [INPUT]: The projects IPC adapter manages scoped project documents, previews, and source viewers.
- * [OUTPUT]: Projects lets users create/select/delete projects, preview imports with excludes, and inspect cited sources.
+ * [OUTPUT]: A project library, active-project selection, import previews with excludes, and a viewer for cited sources.
  * [POS]: Local knowledge-base panel integrated with Chat's selected project and citation links.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,6 +19,7 @@ import {
 	type SkipReason,
 	type SourceView,
 } from "./lib/ipc/projects";
+import { SettingsNotice } from "./SettingsNotice";
 import "./projects.css";
 
 export interface CitationTarget {
@@ -259,7 +260,12 @@ export function Projects({
 	return (
 		<section className="projects" aria-labelledby="projects-title">
 			<div className="projects-heading">
-				<h2 id="projects-title">Projects</h2>
+				<div className="pref-copy">
+					<h4 id="projects-title" tabIndex={-1}>
+						Project library
+					</h4>
+					<p>Create a project to group documents you want to use together.</p>
+				</div>
 				<button
 					type="button"
 					disabled={loading || busy}
@@ -273,6 +279,7 @@ export function Projects({
 				<label htmlFor="project-name">New project</label>
 				<input
 					id="project-name"
+					placeholder="e.g. Research notes"
 					type="text"
 					value={newName}
 					maxLength={128}
@@ -284,10 +291,20 @@ export function Projects({
 				</button>
 			</form>
 
-			{loading && <p role="status">Loading projects…</p>}
-			{error && <p role="alert">{error}</p>}
-			{status && <p role="status">{status}</p>}
+			{loading && <SettingsNotice>Loading projects…</SettingsNotice>}
+			{error && <SettingsNotice kind="error">{error}</SettingsNotice>}
+			{status && <SettingsNotice>{status}</SettingsNotice>}
 
+			<div className="pref-copy">
+				<h4 id="settings-active-project-heading" tabIndex={-1}>
+					Active project
+				</h4>
+				<p>
+					{!loading && !error && projects.length === 0
+						? "Your library is empty. Create a project above to add sources."
+						: "Choose a project for chat, or select No project to chat without these sources."}
+				</p>
+			</div>
 			<ul className="projects-list" aria-label="Project list">
 				<li>
 					<button
