@@ -1,5 +1,5 @@
-//! [INPUT]: Host-selected native bundle and a model already verified by the model manager.
-//! [OUTPUT]: Runtime lifecycle, qualified profiles, measured turn budgets, bounded chat generations and source-attributed conversation summaries.
+//! [INPUT]: Host-selected native bundle and catalog-backed model leases or qualified Gemma inputs.
+//! [OUTPUT]: Runtime lifecycle, model switches, measured turn budgets, chat generations and summaries.
 //! [POS]: Private inference boundary. The desktop host owns one Runtime per application.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -7,22 +7,22 @@ mod budget;
 mod compaction;
 pub mod media;
 mod process;
+mod resources;
+mod selection;
 mod stream;
 mod transport;
 
 pub use budget::TurnBudget;
 pub use compaction::{CompactionPair, CompactionSummary};
 pub use media::PreparedImage;
+pub use resources::Resources;
+pub use selection::ModelState;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::fmt;
-use std::fs::{self, Metadata};
-use std::io::Read;
-use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use transport::Session;
@@ -42,6 +42,11 @@ pub enum Profile {
 pub enum Error {
     Resource,
     Unsupported,
+    UnsupportedModel,
+    UnsupportedSystemRole,
+    ModelMissing,
+    ModelCorrupt,
+    TemplateMismatch,
     Identity,
     Binding,
     Authentication,
@@ -64,133 +69,22 @@ pub enum Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::UnsupportedModel => f.write_str("Choose a supported model from Local models."),
+            Self::UnsupportedSystemRole => f.write_str(
+                "This model cannot use system messages. Disable memory and retrieval or select a model with system support.",
+            ),
+            Self::ModelMissing => f.write_str("Install the selected model in Local models first."),
+            Self::ModelCorrupt => f.write_str("Model verification failed. Reinstall the model."),
+            Self::TemplateMismatch => f.write_str(
+                "The loaded chat template does not match the selected GGUF. Choose another model.",
+            ),
+            _ => write!(f, "{self:?}"),
+        }
     }
 }
 
 impl std::error::Error for Error {}
-
-#[derive(Clone)]
-pub struct Resources {
-    server: PathBuf,
-    model: PathBuf,
-    projector: Option<PathBuf>,
-}
-
-const PROJECTOR_BYTES: u64 = 986_833_664;
-
-fn is_link_or_reparse(meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
-    }
-}
-
-fn has_parent_segment(path: &Path) -> bool {
-    path.as_os_str()
-        .to_string_lossy()
-        .split(['/', '\\'])
-        .any(|seg| seg == "..")
-        || path.components().any(|c| c == Component::ParentDir)
-}
-
-fn reject_parent_or_link(path: &Path, expect_dir: bool) -> Result<(), Error> {
-    if !path.is_absolute() || has_parent_segment(path) {
-        return Err(Error::Resource);
-    }
-    let meta = fs::symlink_metadata(path).map_err(|_| Error::Resource)?;
-    if is_link_or_reparse(&meta) {
-        return Err(Error::Resource);
-    }
-    if expect_dir && !meta.is_dir() {
-        return Err(Error::Resource);
-    }
-    if !expect_dir && !meta.is_file() {
-        return Err(Error::Resource);
-    }
-    Ok(())
-}
-
-impl Resources {
-    /// Both paths must be native-host selections in trusted storage. The caller owns
-    /// model digest verification and bundle integrity (including all sibling libraries).
-    pub fn new(runtime_dir: &Path, verified_model: &Path) -> Result<Self, Error> {
-        reject_parent_or_link(runtime_dir, true)?;
-        reject_parent_or_link(verified_model, false)?;
-        let dir = runtime_dir.canonicalize().map_err(|_| Error::Resource)?;
-        let name = if cfg!(windows) {
-            "llama-server.exe"
-        } else {
-            "llama-server"
-        };
-        let server_entry = runtime_dir.join(name);
-        reject_parent_or_link(&server_entry, false)?;
-        let server = dir.join(name).canonicalize().map_err(|_| Error::Resource)?;
-        let model = verified_model.canonicalize().map_err(|_| Error::Resource)?;
-        if server.parent() != Some(dir.as_path())
-            || !server.is_file()
-            || !model.is_file()
-            || model.to_str().is_none()
-            || model.metadata().map_err(|_| Error::Resource)?.len() != 3_349_516_256
-        {
-            return Err(Error::Resource);
-        }
-        Ok(Self {
-            server,
-            model,
-            projector: None,
-        })
-    }
-
-    pub fn with_projector(mut self, verified_projector: &Path) -> Result<Self, Error> {
-        reject_parent_or_link(verified_projector, false)?;
-        let projector = verified_projector
-            .canonicalize()
-            .map_err(|_| Error::Resource)?;
-        if !projector.is_file()
-            || projector.to_str().is_none()
-            || projector.metadata().map_err(|_| Error::Resource)?.len() != PROJECTOR_BYTES
-        {
-            return Err(Error::Resource);
-        }
-        self.projector = Some(projector);
-        Ok(self)
-    }
-
-    pub fn projector(&self) -> Option<&Path> {
-        self.projector.as_deref()
-    }
-
-    fn verify_server(&self, backend: Backend) -> Result<(), Error> {
-        let digest = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            "685941b8df982e4e205fd20492f9aaa9418f2d1224ba3d311a686abd0edb0439"
-        } else if cfg!(all(windows, target_arch = "x86_64")) && backend == Backend::Cpu {
-            "38c5affb81c9a8f88f5538c7d11bc445e13bc46a2c6eda05694b8b31a8d45995"
-        } else {
-            return Err(Error::Unsupported);
-        };
-        let file = std::fs::File::open(&self.server).map_err(|_| Error::Resource)?;
-        let mut hash = Sha256::new();
-        let mut reader = file.take(128 * 1024 * 1024 + 1);
-        let mut buffer = [0; 32768];
-        loop {
-            let size = reader.read(&mut buffer).map_err(|_| Error::Resource)?;
-            if size == 0 {
-                break;
-            }
-            hash.update(&buffer[..size]);
-        }
-        if reader.limit() == 0 || hex::encode(hash.finalize()) != digest {
-            return Err(Error::Identity);
-        }
-        Ok(())
-    }
-}
 
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -353,7 +247,7 @@ struct Active {
 impl Active {
     fn interrupt(&self, terminal: Terminal) {
         let mut state = self.delivery.lock().unwrap();
-        if !state.retired {
+        if !state.retired && state.interrupted.is_none() {
             state.interrupted = Some(terminal);
         }
         self.task.abort();
@@ -365,6 +259,7 @@ pub struct Runtime {
     session: Option<Arc<Session>>,
     active: Option<Active>,
     status: Status,
+    model_state: watch::Sender<ModelState>,
 }
 
 impl Runtime {
@@ -374,60 +269,8 @@ impl Runtime {
             session: None,
             active: None,
             status: Status::Stopped,
+            model_state: watch::channel(ModelState::Stopped).0,
         }
-    }
-
-    pub async fn start(&mut self, profile: Profile) -> Result<(), Error> {
-        if self.session.is_some() {
-            return Err(Error::Busy);
-        }
-        let Profile::Text4096(backend) = profile;
-        match timeout(Duration::from_secs(180), self.connect(backend))
-            .await
-            .unwrap_or(Err(Error::Timeout))
-        {
-            Ok(session) => {
-                self.session = Some(Arc::new(session));
-                self.status = Status::Ready(profile);
-                Ok(())
-            }
-            Err(error) => {
-                self.status = Status::Failed(error);
-                Err(error)
-            }
-        }
-    }
-
-    async fn connect(&self, backend: Backend) -> Result<Session, Error> {
-        let resources = self.resources.clone();
-        tokio::task::spawn_blocking(move || resources.verify_server(backend))
-            .await
-            .map_err(|_| Error::Process)??;
-        let mut secret = [0; 32];
-        let mut nonce = [0; 16];
-        getrandom::fill(&mut secret).map_err(|_| Error::Random)?;
-        getrandom::fill(&mut nonce).map_err(|_| Error::Random)?;
-        let key = hex::encode(secret);
-        let alias = format!("qevu-{}", hex::encode(nonce));
-        let (process, address) = process::launch(&self.resources, backend, &key, &alias)?;
-        let port = match address.await {
-            Ok(port) => port?,
-            Err(_) => return Err(process.alive().err().unwrap_or(Error::Binding)),
-        };
-        let mut session = Session {
-            process,
-            port,
-            key,
-            alias,
-            vision_supported: false,
-        };
-        timeout(
-            Duration::from_secs(10),
-            session.identity(&self.resources.model, self.resources.projector.is_some()),
-        )
-        .await
-        .map_err(|_| Error::Timeout)??;
-        Ok(session)
     }
 
     pub fn status(&mut self) -> Status {
@@ -438,6 +281,7 @@ impl Runtime {
                 }
                 self.session = None;
                 self.status = Status::Failed(error);
+                self.report_failure(self.model_id().to_owned(), error);
             }
         }
         if let Status::Generating(profile, _) = self.status {
@@ -502,6 +346,7 @@ impl Runtime {
     ) -> Result<Generation, Error> {
         let profile = self.ready_profile()?;
         request.validate()?;
+        self.resources.chat.check_messages(&request.messages)?;
         if !images.is_empty() && !self.supports_vision() {
             return Err(Error::Unsupported);
         }
@@ -567,11 +412,13 @@ impl Runtime {
         if let Some(session) = &self.session {
             if let Err(error) = session.process.stop() {
                 self.status = Status::Failed(error);
+                self.report_failure(self.model_id().to_owned(), error);
                 return Err(error);
             }
         }
         self.session = None;
         self.status = Status::Stopped;
+        self.model_state.send_replace(ModelState::Stopped);
         Ok(())
     }
 
@@ -590,6 +437,8 @@ impl Drop for Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
 
     fn synthetic_generation() -> (Runtime, Generation) {
         let profile = Profile::Text4096(Backend::Cpu);
@@ -603,11 +452,8 @@ mod tests {
             drop(end);
         });
         let runtime = Runtime {
-            resources: Resources {
-                server: PathBuf::new(),
-                model: PathBuf::new(),
-                projector: None,
-            },
+            resources: Resources::fixture(),
+            model_state: watch::channel(ModelState::Stopped).0,
             session: None,
             active: Some(Active {
                 id,
@@ -631,6 +477,7 @@ mod tests {
     #[tokio::test]
     async fn stale_cancel_leaves_active_run_and_cancel_discards_queued_text() {
         let (mut runtime, mut stream) = synthetic_generation();
+        assert_eq!(runtime.switch_model("other").await, Err(Error::Busy));
         assert_eq!(runtime.cancel(GenerationId(41)).await, Err(Error::Stale));
         runtime.cancel(stream.id()).await.unwrap();
         let event = stream.next().await.unwrap();

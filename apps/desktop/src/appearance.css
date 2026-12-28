@@ -1,143 +1,98 @@
 /**
- * [INPUT]: AppearanceSettings writes data-theme on the document root.
- * [OUTPUT]: Explicit palettes override the system colors from styles.css.
- * [POS]: Styles the native appearance controls and the shell tokens they select.
+ * [INPUT]: AppearanceSettings renders a labelled radio group. styles.css owns both palettes.
+ * [OUTPUT]: Miniature sidebar and conversation previews identify each color scheme.
+ * [POS]: Only the preview swatches use fixed colors. The shell follows data-theme.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-:root[data-theme="light"] {
-	color-scheme: light;
-	--bg-shell: #f7f7f8;
-	--surface: #ffffff;
-	--surface-elevated: #ffffff;
-	--surface-subtle: #f4f4f5;
-	--composer-bg: #ffffff;
-	--user-bubble: #f0f0f2;
-	--text: #191919;
-	--secondary: #54545b;
-	--accent: #222222;
-	--accent-contrast: #ffffff;
-	--divider: #e8e8eb;
-	--border-subtle: #e6e6ea;
-	--border-hover: #c9c9cf;
-	--border-strong: #8b8b94;
-	--composer-border: #dedee2;
-	--sidebar-edge: #e9e9eb;
-	--sheen-top: rgba(255, 255, 255, 0.9);
-
-	--focus-ring: rgb(30 94 171 / 22%);
-	--voice-glow: rgb(23 23 23 / 12%);
-
-	--error-text: #b91c1c;
-	--success-bg: rgba(16, 185, 129, 0.12);
-	--success-text: #047857;
-	--warning-bg: rgba(245, 158, 11, 0.14);
-	--warning-text: #b45309;
-	--selection: #ededf0;
-	--selection-text: #242429;
-	--shadow-composer: 0 9px 30px rgb(20 20 25 / 7%);
-	--shadow-card: 0 1px 2px rgb(20 20 25 / 4%);
-	--timeline-dot: rgba(17, 19, 24, 0.18);
-	--timeline-dot-hover: rgba(17, 19, 24, 0.48);
-	--timeline-dot-active: rgba(17, 19, 24, 0.78);
-	--timeline-tooltip-bg: rgba(17, 19, 24, 0.94);
-	--timeline-tooltip-fg: #ffffff;
-}
-
-:root[data-theme="dark"] {
-	color-scheme: dark;
-	--bg-shell: #171717;
-	--surface: #212121;
-	--surface-elevated: #2a2a2b;
-	--surface-subtle: #303031;
-	--composer-bg: #2e2e2f;
-	--user-bubble: #303031;
-	--text: #f2f2f3;
-	--secondary: #b2b2b8;
-	--accent: #f0f0f1;
-	--accent-contrast: #1f1f22;
-	--divider: #353537;
-	--border-subtle: #363638;
-	--border-hover: #53535a;
-	--border-strong: #72727b;
-	--composer-border: #454549;
-	--sidebar-edge: #2d2d30;
-	--sheen-top: rgba(255, 255, 255, 0.07);
-
-	--focus-ring: rgb(128 180 250 / 26%);
-	--voice-glow: rgb(255 255 255 / 12%);
-
-	--error-text: #fca5a5;
-	--success-bg: rgba(52, 211, 153, 0.13);
-	--success-text: #6ee7b7;
-	--warning-bg: rgba(251, 191, 36, 0.13);
-	--warning-text: #fcd34d;
-	--selection: #303032;
-	--selection-text: #f0f0f2;
-	--shadow-composer: 0 12px 36px rgb(0 0 0 / 24%);
-	--shadow-card: 0 1px 2px rgb(0 0 0 / 12%);
-	--timeline-dot: rgba(255, 255, 255, 0.2);
-	--timeline-dot-hover: rgba(255, 255, 255, 0.56);
-	--timeline-dot-active: rgba(243, 245, 248, 0.88);
-	--timeline-tooltip-bg: rgba(19, 22, 29, 0.96);
-	--timeline-tooltip-fg: #f3f5f8;
-}
-
 .appearance-settings {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.15rem;
-	min-inline-size: 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--qv-space-3);
 	margin: 0;
+	padding: 0;
+	min-inline-size: 0;
 	border: 0;
-	border-radius: 9999px;
-	padding: 0.15rem;
-	background: var(--surface-subtle);
 }
 
-.appearance-settings > legend {
-	position: absolute;
-	inline-size: 1px;
-	block-size: 1px;
-	overflow: hidden;
-	clip-path: inset(50%);
-}
-
-.appearance-settings > label {
+.appearance-settings label {
 	position: relative;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-block-size: 1.85rem;
-	padding: 0.2rem 0.65rem;
-	border-radius: 9999px;
-	font-size: 0.8125rem;
-	color: var(--secondary);
+	display: grid;
+	justify-items: center;
+	gap: var(--qv-space-2);
 	cursor: pointer;
-	transition:
-		background-color 120ms ease,
-		color 120ms ease;
+	color: var(--qv-muted);
+	font-size: 0.925rem;
 }
 
-.appearance-settings > label:hover {
-	color: var(--text);
+.appearance-settings input {
+	position: absolute;
+	z-index: 1;
+	inset: 0;
+	margin: 0;
+	inline-size: 100%;
+	block-size: 100%;
+	opacity: 0;
+	cursor: inherit;
 }
 
-.appearance-settings > label:has(input:checked) {
-	background: var(--surface);
-	color: var(--text);
+.appearance-preview {
+	pointer-events: none;
+	--pane: #f4f5f7;
+	--page: #ffffff;
+	--line: #a7b0bf;
+	--split: 100%;
+	inline-size: clamp(4.75rem, 10vw, 6.75rem);
+	aspect-ratio: 1.55;
+	border: 1px solid var(--qv-control-border);
+	border-radius: 0.55rem;
+	background:
+		linear-gradient(to right, var(--line) var(--split), #6f7889 0) 70% 32% / 46%
+		6% no-repeat,
+		linear-gradient(to right, var(--line) var(--split), #6f7889 0) 58% 51% / 35%
+		6% no-repeat,
+		linear-gradient(
+			to right,
+			var(--pane) 27%,
+			var(--page) 27% var(--split),
+			#161920 0
+		);
+}
+
+.appearance-preview[data-mode="dark"] {
+	--pane: #0e1014;
+	--page: #161920;
+	--line: #6f7889;
+}
+
+.appearance-preview[data-mode="system"] {
+	--split: 50%;
+}
+
+.appearance-settings label:has(:checked) {
+	color: var(--qv-text);
 	font-weight: 600;
 }
 
-.appearance-settings > label:has(input:focus-visible) {
-	outline: 2px solid var(--accent);
+.appearance-settings label:has(:checked) .appearance-preview {
+	outline: 2px solid var(--qv-accent);
 	outline-offset: 2px;
 }
 
-.appearance-settings > label > input {
-	position: absolute;
-	opacity: 0;
-	inline-size: 1px;
-	block-size: 1px;
-	margin: 0;
-	pointer-events: none;
+.appearance-settings label:has(:focus-visible) {
+	outline: 2px solid var(--qv-focus);
+	outline-offset: 5px;
+	border-radius: var(--qv-radius);
+}
+
+.appearance-settings:enabled label:hover .appearance-preview {
+	border-color: var(--qv-accent);
+}
+
+.appearance-settings:enabled label:active .appearance-preview {
+	filter: brightness(0.92);
+}
+
+.appearance-settings:disabled label {
+	cursor: not-allowed;
+	opacity: var(--qv-disabled-opacity);
 }

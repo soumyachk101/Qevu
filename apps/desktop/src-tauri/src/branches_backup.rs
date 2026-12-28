@@ -1,4 +1,4 @@
-//! [INPUT]: App-owned workspace/backup directories, conversation Store, and passphrase inputs.
+//! [INPUT]: App-owned workspace and archives, conversation Store, runtime lock and passphrase.
 //! [OUTPUT]: Branch CRUD, sanitized plaintext export, encrypted backup creation, listing, and staged restore.
 //! [POS]: Validates archive filenames inside app-local backups without trusting arbitrary renderer paths.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -240,15 +240,20 @@ pub(crate) fn backup_restore(
     app: AppHandle,
     state: State<'_, Conversations>,
     coordinator: State<'_, Coordinator>,
+    runtime: State<'_, crate::runtime::ManagedRuntime>,
     archive_name: String,
     passphrase: String,
 ) -> Result<BackupManifest, String> {
+    let mut session = runtime.try_lock().map_err(|_| "runtime busy")?;
     if coordinator.is_busy() {
         return Err("Active run in progress".into());
     }
     let name = validate_archive_name(&archive_name)?;
     let archive_path = backup_dir(&app)?.join(&name);
-    restore_into_workspace(&state, &archive_path, &passphrase)
+    let manifest = restore_into_workspace(&state, &archive_path, &passphrase)?;
+    // The restored database can select another model. Retire the old lease before the next turn.
+    drop(session.take());
+    Ok(manifest)
 }
 
 fn restore_into_workspace(

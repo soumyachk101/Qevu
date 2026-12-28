@@ -1,0 +1,471 @@
+/**
+ * [INPUT]: ToolsPanel uses shared --qv-* tokens and native primitives.
+ * [OUTPUT]: Sculpted native Calculator keypad instrument, clean Date/Time and File reader modes, and quiet permission drawer.
+ * [POS]: Companion stylesheet imported by ToolsPanel.tsx.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.tools-workbench {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--qv-space-5);
+	max-inline-size: 40rem;
+	min-inline-size: 0;
+	color: var(--qv-text);
+}
+
+.tools-segmented {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin: 0;
+	padding: 3px;
+	background: var(--qv-surface);
+	border: 1px solid var(--qv-border);
+	border-radius: 0.65rem;
+	inline-size: fit-content;
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+
+.tools-tab {
+	min-block-size: 2rem;
+	padding: 0.32rem 0.95rem;
+	border: 1px solid transparent;
+	border-radius: 0.45rem;
+	background: transparent;
+	color: var(--qv-muted);
+	font-size: 0.8125rem;
+	font-weight: 500;
+	box-shadow: none;
+}
+
+.tools-tab:hover:enabled {
+	background: var(--qv-hover);
+	color: var(--qv-text);
+}
+
+.tools-tab[aria-pressed="true"] {
+	background: var(--qv-raised);
+	border-color: var(--qv-border);
+	color: var(--qv-text);
+	font-weight: 600;
+}
+
+/* Sculpted main instrument card */
+.tools-instrument {
+	background: var(--qv-surface);
+	border: 1px solid var(--qv-border);
+	border-radius: 1rem;
+	padding: 1.25rem;
+	display: grid;
+	gap: 1rem;
+	min-inline-size: 0;
+}
+
+.tools-instrument-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.35rem 0.75rem;
+}
+
+.tools-instrument-head h3 {
+	margin: 0;
+	font-size: 1rem;
+	font-weight: 620;
+	letter-spacing: -0.015em;
+}
+
+.tools-instrument-head p {
+	margin: 0;
+	font-size: 0.8125rem;
+	color: var(--qv-muted);
+}
+
+.tools-form {
+	display: grid;
+	gap: 1rem;
+}
+
+/* Calculator display screen well */
+.calc-display {
+	background: var(--qv-bg);
+	border: 1px solid var(--qv-border);
+	border-radius: 0.75rem;
+	padding: 0.9rem 1.05rem;
+	display: grid;
+	gap: 0.35rem;
+}
+
+.calc-display label {
+	font-size: 0.75rem;
+	font-weight: 550;
+	color: var(--qv-muted);
+}
+
+.calc-display input[type="text"] {
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--qv-text);
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	font-size: clamp(1.35rem, 2.5vw, 1.75rem);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
+	text-align: end;
+}
+
+.calc-display input[type="text"]:focus {
+	outline: none;
+}
+
+.calc-display:focus-within {
+	border-color: var(--qv-accent);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--qv-accent) 18%, transparent);
+}
+
+.calc-display-result {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.5rem;
+	padding-block-start: 0.55rem;
+	border-block-start: 1px solid var(--qv-border);
+}
+
+.calc-display-meta {
+	font-size: 0.75rem;
+	color: var(--qv-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.tools-result-value {
+	color: var(--qv-accent);
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	font-size: 1.5rem;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+/* Tactile 4-column calculator keypad */
+.calc-keypad {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.45rem;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-inline-size: 0;
+}
+
+.calc-key {
+	min-block-size: 2.85rem;
+	padding: 0.35rem;
+	border: 1px solid var(--qv-border);
+	border-radius: 0.65rem;
+	background: var(--qv-raised);
+	color: var(--qv-text);
+	font-size: 1rem;
+	font-weight: 550;
+	font-variant-numeric: tabular-nums;
+	box-shadow: none;
+	transition:
+		background-color 110ms var(--ease-out),
+		transform 90ms var(--ease-out),
+		border-color 110ms var(--ease-out);
+}
+
+.calc-key:hover:enabled {
+	background: var(--qv-hover);
+	border-color: var(--qv-control-border);
+}
+
+.calc-key:active:enabled {
+	transform: scale(0.96);
+}
+
+.calc-key.is-op {
+	background: var(--qv-selection);
+	border-color: transparent;
+	color: var(--qv-accent);
+	font-weight: 620;
+}
+
+.calc-key.is-fn {
+	background: var(--qv-bg);
+	color: var(--qv-muted);
+	font-size: 0.875rem;
+}
+
+.calc-key.is-fn:hover:enabled {
+	color: var(--qv-text);
+}
+
+.tools-presets {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-inline-size: 0;
+}
+
+.tools-preset-btn {
+	min-block-size: 1.75rem;
+	padding: 0.15rem 0.55rem;
+	border: 1px solid transparent;
+	border-radius: 0.45rem;
+	background: var(--qv-bg);
+	color: var(--qv-muted);
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	font-size: 0.75rem;
+	box-shadow: none;
+}
+
+.tools-preset-btn:hover:enabled {
+	background: var(--qv-hover);
+	color: var(--qv-text);
+}
+
+/* Standard fields (Date/Time, File Reader) */
+.tools-field {
+	display: grid;
+	gap: 0.45rem;
+}
+
+.tools-field label {
+	font-size: 0.8125rem;
+	font-weight: 600;
+	color: var(--qv-text);
+}
+
+.tools-field select {
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 2.35rem;
+	padding: 0.45rem 0.75rem;
+	border: 1px solid var(--qv-control-border);
+	border-radius: var(--qv-radius);
+	background: var(--qv-raised);
+	color: var(--qv-text);
+	font: inherit;
+}
+
+.tools-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--qv-space-2);
+	padding-block-start: 0.85rem;
+	border-block-start: 1px solid var(--qv-border);
+}
+
+.tools-actions-right {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--qv-space-2);
+	margin-inline-start: auto;
+}
+
+/* Approval bar */
+.tools-approval-card {
+	margin: 0;
+	background: var(--qv-selection);
+	border: 1px solid color-mix(in srgb, var(--qv-accent) 28%, transparent);
+	border-radius: 0.85rem;
+	padding: 1rem 1.15rem;
+	display: grid;
+	gap: 0.55rem;
+	min-inline-size: 0;
+}
+
+.tools-approval-card h3 {
+	margin: 0;
+	font-size: 0.9rem;
+	font-weight: 620;
+	color: var(--qv-accent);
+}
+
+.tools-approval-card p {
+	margin: 0;
+	font-size: 0.84375rem;
+	overflow-wrap: anywhere;
+}
+
+/* Non-calculator result card */
+.tools-result-card {
+	background: var(--qv-surface);
+	border: 1px solid var(--qv-border);
+	border-radius: 0.85rem;
+	padding: 1rem 1.15rem;
+	display: grid;
+	gap: 0.65rem;
+}
+
+.tools-result-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--qv-space-2);
+}
+
+.tools-result-head h3 {
+	margin: 0;
+	font-size: 0.84375rem;
+	font-weight: 600;
+	color: var(--qv-muted);
+}
+
+.tools-result-elapsed {
+	font-size: 0.75rem;
+	color: var(--qv-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+pre.tools-result {
+	margin: 0;
+	padding: 0.75rem 0.9rem;
+	max-block-size: 20rem;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	border: 1px solid var(--qv-border);
+	border-radius: 0.55rem;
+	background: var(--qv-bg);
+	color: var(--qv-text);
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	font-size: 0.8125rem;
+	line-height: 1.5;
+	user-select: text;
+}
+
+.tools-raw-json summary {
+	cursor: pointer;
+	font-size: 0.78rem;
+	font-weight: 500;
+	color: var(--qv-muted);
+	width: fit-content;
+}
+
+.tools-raw-json pre {
+	margin-block: 0.5rem 0;
+	padding: 0.7rem 0.85rem;
+	overflow: auto;
+	white-space: pre-wrap;
+	border: 1px solid var(--qv-border);
+	border-radius: 0.55rem;
+	background: var(--qv-bg);
+	color: var(--qv-text);
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	font-size: 0.78rem;
+}
+
+.tools-note {
+	margin: 0;
+	font-size: 0.8125rem;
+	line-height: 1.45;
+	color: var(--qv-muted);
+	overflow-wrap: anywhere;
+}
+
+.tools-error {
+	margin: 0;
+	font-size: 0.8125rem;
+	color: var(--qv-danger);
+}
+
+/* Session file access quiet panel */
+.tools-permissions-details {
+	background: var(--qv-surface);
+	border: 1px solid var(--qv-border);
+	border-radius: 0.75rem;
+	padding: 0.65rem 1rem;
+}
+
+.tools-permissions-details summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	cursor: pointer;
+	font-size: 0.8125rem;
+	font-weight: 550;
+	color: var(--qv-muted);
+	list-style: none;
+}
+
+.tools-permissions-details summary::-webkit-details-marker {
+	display: none;
+}
+
+.tools-permissions-details[open] summary {
+	color: var(--qv-text);
+	padding-block-end: 0.6rem;
+	margin-block-end: 0.6rem;
+	border-block-end: 1px solid var(--qv-border);
+}
+
+.tools-permissions-body {
+	display: grid;
+	gap: 0.65rem;
+}
+
+.tools-permissions-top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+}
+
+.tools-file-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+}
+
+.tools-file-list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--qv-space-2);
+	padding-block: 0.45rem;
+	border-block-start: 1px solid var(--qv-border);
+}
+
+.tools-file-list small {
+	color: var(--qv-muted);
+	font-size: 0.78rem;
+	font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.calc-key {
+		transition: none;
+	}
+	.calc-key:active:enabled {
+		transform: none;
+	}
+}
+
+@media (pointer: coarse) {
+	.tools-tab,
+	.tools-preset-btn,
+	.calc-key,
+	.tools-field select {
+		min-block-size: 44px;
+	}
+}

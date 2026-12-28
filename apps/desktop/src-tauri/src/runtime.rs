@@ -1,8 +1,9 @@
-//! [INPUT]: App-owned resource and model directories plus a qualified backend selection.
+//! [INPUT]: Verified resource bundle, stored catalog ID and a qualified backend selection.
 //! [OUTPUT]: Start, stop, inspect and idle-release the private inference session.
-//! [POS]: The native host owns the child and its model lease; no runtime path, port or credential crosses IPC.
+//! [POS]: Inference owns the child and its leases. Chat and model selection share one session lock.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
+use crate::{conversations::Conversations, models::Models};
 use qevu_inference::{Backend, Profile, Resources, Runtime, Status};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -11,7 +12,7 @@ use std::io::Read;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, State};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
 pub(crate) const DEFAULT_IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
@@ -20,8 +21,6 @@ static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct Session {
     pub runtime: Runtime,
-    _lease: qevu_models::ReadLease,
-    _projector: Option<qevu_models::ReadLease>,
     id: u64,
     last_activity: Instant,
     generation_active: bool,
@@ -38,15 +37,9 @@ pub(crate) struct VisionCapabilities {
 pub(crate) type ManagedRuntime = Mutex<Option<Session>>;
 
 impl Session {
-    fn new(
-        runtime: Runtime,
-        lease: qevu_models::ReadLease,
-        projector: Option<qevu_models::ReadLease>,
-    ) -> Self {
+    fn new(runtime: Runtime) -> Self {
         Self {
             runtime,
-            _lease: lease,
-            _projector: projector,
             id: NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed),
             last_activity: Instant::now(),
             generation_active: false,
@@ -58,7 +51,7 @@ impl Session {
     }
 
     pub(crate) fn has_loaded_projector(&self) -> bool {
-        self._projector.is_some()
+        self.runtime.has_loaded_projector()
     }
 
     pub(crate) fn begin_inference(&mut self) -> Result<(), &'static str> {
@@ -189,8 +182,8 @@ fn verify(path: &Path, expected: &str) -> Result<(), &'static str> {
 
 fn resources(
     app: AppHandle,
-    model: &Path,
-    projector: Option<&Path>,
+    manager: std::sync::Arc<qevu_models::ModelManager>,
+    id: &str,
 ) -> Result<Resources, &'static str> {
     let dir = app
         .path()
@@ -221,20 +214,13 @@ fn resources(
             return Err("unexpected runtime resource");
         }
     }
-    let res = Resources::new(&dir, model).map_err(|_| "runtime resources unavailable")?;
-    match projector {
-        Some(path) => res
-            .with_projector(path)
-            .map_err(|_| "projector resources unavailable"),
-        None => Ok(res),
-    }
+    Resources::installed(&dir, manager, id).map_err(|_| "runtime resources unavailable")
 }
 
 #[tauri::command]
 pub(crate) async fn runtime_start(
     app: AppHandle,
     engine: Engine,
-    models: State<'_, crate::models::Models>,
     state: State<'_, ManagedRuntime>,
 ) -> Result<(), String> {
     let mut current = state.try_lock().map_err(|_| "runtime busy")?;
@@ -245,27 +231,35 @@ pub(crate) async fn runtime_start(
         }
         runtime.stop().map_err(|error| error.to_string())?;
     }
-    *current = Some(load(app, models.manager.clone(), Some(engine)).await?);
+    *current = Some(load(app, Some(engine)).await?);
     Ok(())
 }
 
-pub(crate) async fn load(
-    app: AppHandle,
-    manager: std::sync::Arc<qevu_models::ModelManager>,
-    engine: Option<Engine>,
-) -> Result<Session, String> {
-    let (files, lease, projector) =
-        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
-            crate::memory_pressure::before_model_load()?;
-            let lease = manager
-                .lease(qevu_models::ArtifactId::Text)
-                .map_err(|e| e.to_string())?;
-            let projector = manager.lease(qevu_models::ArtifactId::Projector).ok();
-            let proj_path = projector.as_ref().map(|p| p.path());
-            Ok((resources(app, lease.path(), proj_path)?, lease, projector))
-        })
-        .await
-        .map_err(|_| "resource worker failed")??;
+fn selected_id(app: &AppHandle) -> Result<String, String> {
+    let models = app.state::<Models>();
+    let saved = app
+        .state::<Conversations>()
+        .store(false)
+        .and_then(|store| store.selected_model())
+        .map_err(|e| e.to_string())?;
+    Ok(saved
+        .filter(|id| models.manager.model(id).is_ok())
+        .unwrap_or_else(|| models.manager.manifest().model_id.clone()))
+}
+
+pub(crate) async fn load(app: AppHandle, engine: Option<Engine>) -> Result<Session, String> {
+    let id = selected_id(&app)?;
+    load_model(app, engine, id).await
+}
+
+async fn load_model(app: AppHandle, engine: Option<Engine>, id: String) -> Result<Session, String> {
+    let manager = app.state::<Models>().manager.clone();
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        crate::memory_pressure::before_model_load()?;
+        resources(app, manager, &id)
+    })
+    .await
+    .map_err(|_| "resource worker failed")??;
     let mut runtime = Runtime::new(files);
     let automatic = engine.is_none();
     let backend = match engine {
@@ -282,7 +276,7 @@ pub(crate) async fn load(
             .await
             .map_err(|e| e.to_string())?;
     }
-    Ok(Session::new(runtime, lease, projector))
+    Ok(Session::new(runtime))
 }
 
 #[tauri::command]
@@ -301,12 +295,158 @@ pub(crate) async fn runtime_status(
     state: State<'_, ManagedRuntime>,
 ) -> Result<RuntimeState, String> {
     let mut current = state.try_lock().map_err(|_| "runtime busy")?;
-    Ok(match current.as_mut().map(|s| s.runtime.status()) {
+    Ok(runtime_state(current.as_mut()))
+}
+
+fn runtime_state(session: Option<&mut Session>) -> RuntimeState {
+    match session.map(|s| s.runtime.status()) {
         None | Some(Status::Stopped) => RuntimeState::Stopped,
         Some(Status::Ready(_)) => RuntimeState::Ready,
         Some(Status::Generating(_, _)) => RuntimeState::Generating,
         Some(Status::Failed(_)) => RuntimeState::Failed,
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActiveModel {
+    active_model_id: Option<String>,
+    loaded_model_id: Option<String>,
+    status: RuntimeState,
+}
+
+#[tauri::command]
+pub(crate) async fn model_active(
+    app: AppHandle,
+    state: State<'_, ManagedRuntime>,
+) -> Result<ActiveModel, String> {
+    let mut current = state.try_lock().map_err(|_| "runtime busy")?;
+    let status = runtime_state(current.as_mut());
+    if let Some(session) = current
+        .as_ref()
+        .filter(|_| matches!(status, RuntimeState::Ready | RuntimeState::Generating))
+    {
+        let id = session.runtime.model_id().to_owned();
+        return Ok(ActiveModel {
+            active_model_id: Some(id.clone()),
+            loaded_model_id: Some(id),
+            status,
+        });
+    }
+    let id = selected_id(&app)?;
+    drop(current);
+    let manager = app.state::<Models>().manager.clone();
+    let active_model_id =
+        tauri::async_runtime::spawn_blocking(move || match manager.has_model_file(&id) {
+            Ok(present) => Ok(present.then_some(id)),
+            Err(qevu_models::Error::Busy) => Ok(None),
+            Err(error) => Err(error),
+        })
+        .await
+        .map_err(|_| "model inspection failed")?
+        .map_err(|e| e.to_string())?;
+    Ok(ActiveModel {
+        active_model_id,
+        loaded_model_id: None,
+        status,
     })
+}
+
+#[derive(Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum SelectionEvent {
+    Loading { model_id: String },
+    Ready { model_id: String },
+    Failed { model_id: String, error: String },
+}
+
+#[tauri::command]
+pub(crate) async fn model_select(
+    app: AppHandle,
+    state: State<'_, ManagedRuntime>,
+    id: String,
+    events: Channel<SelectionEvent>,
+) -> Result<ActiveModel, String> {
+    app.state::<Models>()
+        .manager
+        .model(&id)
+        .map_err(|e| e.to_string())?;
+    let mut current = state.try_lock().map_err(|_| "runtime busy")?;
+    if current
+        .as_ref()
+        .is_some_and(|session| session.generation_active)
+    {
+        return Err("runtime busy".into());
+    }
+    events
+        .send(SelectionEvent::Loading {
+            model_id: id.clone(),
+        })
+        .map_err(|_| "selection channel unavailable")?;
+    if let Err(error) = select_installed(&app, &mut current, &id).await {
+        let _ = events.send(SelectionEvent::Failed {
+            model_id: id,
+            error: error.clone(),
+        });
+        return Err(error);
+    }
+    let _ = events.send(SelectionEvent::Ready {
+        model_id: id.clone(),
+    });
+    Ok(ActiveModel {
+        active_model_id: Some(id.clone()),
+        loaded_model_id: Some(id),
+        status: RuntimeState::Ready,
+    })
+}
+
+async fn select_installed(
+    app: &AppHandle,
+    current: &mut Option<Session>,
+    id: &str,
+) -> Result<(), String> {
+    let save = || {
+        app.state::<Conversations>()
+            .store(false)
+            .and_then(|mut store| store.set_selected_model(id))
+            .map_err(|e| e.to_string())
+    };
+    match runtime_state(current.as_mut()) {
+        RuntimeState::Generating => Err("runtime busy".into()),
+        RuntimeState::Ready => {
+            let session = current.as_mut().ok_or("runtime unavailable")?;
+            let previous = session.runtime.model_id().to_owned();
+            if previous != id {
+                crate::memory_pressure::before_model_load()?;
+                session
+                    .runtime
+                    .switch_model(id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            if let Err(error) = save() {
+                // The DB still selects the old model. Never let chat use an unsaved candidate.
+                if previous != id && session.runtime.switch_model(&previous).await.is_err() {
+                    drop(current.take());
+                    return Err("Could not save selection or reload the previous model.".into());
+                }
+                return Err(error);
+            }
+            session.touch();
+            Ok(())
+        }
+        RuntimeState::Stopped | RuntimeState::Failed => {
+            drop(current.take());
+            let candidate = load_model(app.clone(), None, id.to_owned()).await?;
+            save()?;
+            *current = Some(candidate);
+            Ok(())
+        }
+    }
 }
 
 fn evaluate_vision_capabilities(
@@ -334,10 +474,12 @@ fn evaluate_vision_capabilities(
 
 #[tauri::command]
 pub(crate) async fn vision_capabilities(
-    models: State<'_, crate::models::Models>,
+    app: AppHandle,
+    models: State<'_, Models>,
     state: State<'_, ManagedRuntime>,
 ) -> Result<VisionCapabilities, String> {
     let manager = models.manager.clone();
+    let gemma = selected_id(&app)? == manager.manifest().model_id;
     let projector_installed = tauri::async_runtime::spawn_blocking(move || {
         manager
             .status(qevu_models::ArtifactId::Projector)
@@ -345,6 +487,13 @@ pub(crate) async fn vision_capabilities(
     })
     .await
     .map_err(|_| "model inspection failed".to_owned())?;
+    if !gemma {
+        return Ok(VisionCapabilities {
+            projector_installed,
+            runtime_vision_ready: false,
+            reason: Some("Select Gemma to use the image projector.".into()),
+        });
+    }
     let active_session = state.try_lock().ok().and_then(|mut guard| {
         guard.as_mut().and_then(|s| {
             if matches!(s.runtime.status(), Status::Stopped | Status::Failed(_)) {

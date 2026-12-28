@@ -1,5 +1,5 @@
 // [INPUT]: Tauri package resources, verified models and the SQLite conversation store.
-// [OUTPUT]: Creates the main window, starts idle model release, and registers scoped history search, chat, model and runtime commands.
+// [OUTPUT]: Creates the main window, starts idle model release, and registers chat, preferences, catalog and runtime commands.
 // [POS]: Native entry point for the Qevu renderer and managed runtime lifecycle.
 // [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -17,6 +17,7 @@ mod media;
 mod memory;
 mod memory_pressure;
 mod models;
+mod preferences;
 mod projects;
 mod runtime;
 #[cfg(test)]
@@ -51,11 +52,11 @@ fn main() {
                 builder.mode(0o700);
             }
             builder.create(&directory)?;
-            let store = Store::open(&directory.join("conversations.sqlite3"))?;
+            let mut store = Store::open(&directory.join("conversations.sqlite3"))?;
+            let manager = qevu_models::ModelManager::open(&app.path().app_local_data_dir()?)?;
+            models::restore_selection(&manager, &mut store)?;
             app.manage(conversations::Conversations::new(store, directory)?);
-            app.manage(models::Models::new(qevu_models::ModelManager::open(
-                &app.path().app_local_data_dir()?,
-            )?));
+            app.manage(models::Models::new(manager));
             runtime::spawn_idle_reaper(app.handle().clone());
             Ok(())
         })
@@ -92,6 +93,13 @@ fn main() {
             memory::memory_edit,
             memory::memory_delete,
             memory::memory_clear,
+            preferences::preferences_get,
+            preferences::preferences_set,
+            models::model_catalog,
+            models::model_installed,
+            models::model_retry,
+            runtime::model_select,
+            runtime::model_active,
             models::model_list,
             models::model_download,
             models::model_import,

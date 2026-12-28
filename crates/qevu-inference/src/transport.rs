@@ -1,11 +1,12 @@
-//! [INPUT]: Child-reported port, session credentials, typed messages and an output limit.
+//! [INPUT]: Child-reported port, credentials, leased GGUF files and selected chat metadata.
 //! [OUTPUT]: Authenticated readiness, rendered prompt token counts and bounded OpenAI chat deltas with terminal usage.
 //! [POS]: Connects directly to IPv4 loopback. The native caller cannot specify a route.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
-use crate::budget::{TurnBudget, CONTEXT_TOKENS};
+use crate::budget::TurnBudget;
 use crate::media::PreparedImage;
 use crate::process::Process;
+use crate::resources::{ChatModel, Files};
 use crate::stream::Decoder;
 use crate::{ChatRequest, Completion, Error};
 use bytes::Bytes;
@@ -25,13 +26,15 @@ use tokio::task::JoinHandle;
 
 const MAX_BODY: usize = 1024 * 1024;
 const REVISION: &str = "b1b770d90d94cad9e9ea5b993bdbc383a522fb28";
-const TEMPLATE_SHA: &str = "603a42db292c25278e9b23d94c7abbe77453f13e26a053c43c5c2f900b4136f7";
 
 pub(crate) struct Session {
     pub port: u16,
     pub key: String,
     pub alias: String,
+    // Drop the child before unlocking the files it mapped.
     pub process: Arc<Process>,
+    pub files: Arc<Files>,
+    pub chat_model: ChatModel,
     pub vision_supported: bool,
 }
 
@@ -119,11 +122,7 @@ impl Session {
         serde_json::from_slice(&bytes).map_err(|_| Error::Protocol)
     }
 
-    pub(crate) async fn identity(
-        &mut self,
-        model: &Path,
-        has_projector: bool,
-    ) -> Result<(), Error> {
+    pub(crate) async fn identity(&mut self) -> Result<(), Error> {
         let denial = self
             .open("/tokenize", Some(json!({"content":"probe"})), false)
             .await?;
@@ -136,20 +135,25 @@ impl Session {
             .as_str()
             .and_then(|s| s.strip_prefix("b12359-"))
             .unwrap_or("");
-        let template = props["chat_template"].as_str().ok_or(Error::Identity)?;
         if commit.len() < 9
             || !REVISION.starts_with(commit)
             || props["model_alias"].as_str() != Some(self.alias.as_str())
-            || props["model_path"].as_str().map(Path::new) != Some(model)
+            || props["model_path"].as_str().map(Path::new) != Some(self.files.model.as_path())
             || props["total_slots"] != 1
-            || props["default_generation_settings"]["n_ctx"] != CONTEXT_TOKENS
+            || props["default_generation_settings"]["n_ctx"] != self.chat_model.context
             || props["ui"] != false
             || props["cors_proxy_enabled"] != false
-            || hex::encode(Sha256::digest(template.as_bytes())) != TEMPLATE_SHA
         {
             return Err(Error::Identity);
         }
-        self.vision_supported = has_projector && props["modalities"]["vision"] == json!(true);
+        let template = props["chat_template"]
+            .as_str()
+            .ok_or(Error::TemplateMismatch)?;
+        if hex::encode(Sha256::digest(template.as_bytes())) != self.chat_model.template_sha {
+            return Err(Error::TemplateMismatch);
+        }
+        self.vision_supported =
+            self.files.projector.is_some() && props["modalities"]["vision"] == json!(true);
         self.health().await
     }
 
@@ -162,8 +166,7 @@ impl Session {
     }
 
     pub(crate) fn chat(&self, messages: impl serde::Serialize) -> Value {
-        json!({"model":self.alias, "messages":messages,
-            "chat_template_kwargs":{"enable_thinking":false}})
+        chat_payload(&self.chat_model, &self.alias, messages)
     }
 
     pub(crate) async fn prompt_tokens(&self, chat: &Value) -> Result<u32, Error> {
@@ -190,9 +193,20 @@ impl Session {
         images: Vec<PreparedImage>,
         tx: mpsc::Sender<String>,
     ) -> Result<Completion, Error> {
-        let mut chat = build_chat_payload(&self.alias, &request, &images, self.vision_supported)?;
+        let mut chat = build_chat_payload(
+            &self.chat_model,
+            &self.alias,
+            &request,
+            &images,
+            self.vision_supported,
+        )?;
         let prompt_tokens = self.prompt_tokens(&chat).await?;
-        TurnBudget::measured(prompt_tokens, request.max_tokens, 0)?;
+        TurnBudget::measured(
+            self.chat_model.context,
+            prompt_tokens,
+            request.max_tokens,
+            0,
+        )?;
         chat["stream"] = json!(true);
         chat["stream_options"] = json!({"include_usage":true});
         chat["temperature"] = json!(0);
@@ -223,13 +237,23 @@ impl Session {
     }
 }
 
+fn chat_payload(model: &ChatModel, alias: &str, messages: impl serde::Serialize) -> Value {
+    let mut chat = json!({"model": alias, "messages": messages});
+    if model.gemma {
+        chat["chat_template_kwargs"] = json!({"enable_thinking": false});
+    }
+    chat
+}
+
 fn build_chat_payload(
+    model: &ChatModel,
     alias: &str,
     request: &ChatRequest,
     images: &[PreparedImage],
     vision_supported: bool,
 ) -> Result<Value, Error> {
-    if !images.is_empty() && !vision_supported {
+    model.check_messages(&request.messages)?;
+    if !images.is_empty() && (!vision_supported || !model.gemma) {
         return Err(Error::Unsupported);
     }
     let messages = if images.is_empty() {
@@ -254,18 +278,16 @@ fn build_chat_payload(
         last["content"] = Value::Array(parts);
         Value::Array(serialized)
     };
-    Ok(json!({
-        "model": alias,
-        "messages": messages,
-        "chat_template_kwargs": { "enable_thinking": false }
-    }))
+    Ok(chat_payload(model, alias, messages))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::CONTEXT_TOKENS;
     use crate::process::tests::spawn_sleeping_child;
-    use crate::{Message, Role};
+    use crate::selection::tests::{installed, PHI, QWEN};
+    use crate::{Message, Resources, Role};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
@@ -327,7 +349,7 @@ mod tests {
 
     fn props_json(alias: &str, model: &Path, template: &str, ui: bool, cors: bool) -> Value {
         json!({
-            "build_info": format!("b12359-{}-apple-clang", &REVISION[..9]),
+            "build_info": format!("b12359-{}", &REVISION[..9]),
             "model_alias": alias,
             "model_path": model.to_string_lossy(),
             "total_slots": 1,
@@ -362,12 +384,11 @@ mod tests {
             key: "secret-bearer-token".into(),
             alias: "qevu-test".into(),
             process: spawn_sleeping_child(),
+            files: Resources::fixture().acquire().unwrap(),
+            chat_model: Resources::fixture().chat,
             vision_supported: false,
         };
-        let err = session
-            .identity(Path::new("/tmp/model.gguf"), false)
-            .await
-            .unwrap_err();
+        let err = session.identity().await.unwrap_err();
         assert_eq!(err, Error::Authentication);
         let _ = session.process.stop();
         server.await.unwrap();
@@ -375,7 +396,7 @@ mod tests {
 
     #[tokio::test]
     async fn identity_rejects_mismatched_props_and_template() {
-        let model = Path::new("/tmp/model.gguf");
+        let model = Path::new("/tmp/qevu-rt/model.gguf");
         let bad_cases = vec![
             json!({"build_info": "b99999-000000000", "model_alias": "qevu-test", "model_path": "/tmp/model.gguf", "total_slots": 1, "default_generation_settings": {"n_ctx": CONTEXT_TOKENS}, "ui": false, "cors_proxy_enabled": false, "chat_template": VALID_TEMPLATE}),
             props_json("wrong-alias", model, VALID_TEMPLATE, false, false),
@@ -394,6 +415,11 @@ mod tests {
         for props in bad_cases {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
             let port = listener.local_addr().unwrap().port();
+            let expected = if props["chat_template"] == "wrong-template" {
+                Error::TemplateMismatch
+            } else {
+                Error::Identity
+            };
             let server = tokio::spawn(async move {
                 let (mut s1, _) = listener.accept().await.unwrap();
                 let _ = read_http_request(&mut s1).await;
@@ -413,10 +439,12 @@ mod tests {
                 key: "secret-bearer-token".into(),
                 alias: "qevu-test".into(),
                 process: spawn_sleeping_child(),
+                files: Resources::fixture().acquire().unwrap(),
+                chat_model: Resources::fixture().chat,
                 vision_supported: false,
             };
-            let err = session.identity(model, false).await.unwrap_err();
-            assert_eq!(err, Error::Identity);
+            let err = session.identity().await.unwrap_err();
+            assert_eq!(err, expected);
             let _ = session.process.stop();
             server.await.unwrap();
         }
@@ -475,6 +503,8 @@ mod tests {
             key: key.into(),
             alias: "qevu-test".into(),
             process: process.clone(),
+            files: Resources::fixture().acquire().unwrap(),
+            chat_model: Resources::fixture().chat,
             vision_supported: false,
         };
         let (tx, mut rx) = mpsc::channel(8);
@@ -532,6 +562,8 @@ mod tests {
             key: "k".into(),
             alias: "qevu-test".into(),
             process: spawn_sleeping_child(),
+            files: Resources::fixture().acquire().unwrap(),
+            chat_model: Resources::fixture().chat,
             vision_supported: false,
         };
         for _ in 0..2 {
@@ -557,6 +589,46 @@ mod tests {
     }
 
     #[test]
+    fn pinned_templates_share_the_same_preflight_and_generation_payload() {
+        let (_dir, qwen) = installed(QWEN);
+        let phi = qwen.selected(PHI).unwrap();
+        let gemma = Resources::fixture();
+        let mut request = ChatRequest {
+            messages: vec![Message {
+                role: Role::User,
+                content: "hello".into(),
+            }],
+            max_tokens: 8,
+        };
+        assert_ne!(qwen.chat.template_sha, phi.chat.template_sha);
+        assert_ne!(gemma.chat.template_sha, qwen.chat.template_sha);
+        for model in [&gemma.chat, &qwen.chat, &phi.chat] {
+            let chat = build_chat_payload(model, "alias", &request, &[], false).unwrap();
+            assert_eq!(chat, chat_payload(model, "alias", &request.messages));
+            assert_eq!(chat["messages"][0]["content"], "hello");
+            assert_eq!(model.context, CONTEXT_TOKENS);
+            if model.gemma {
+                assert_eq!(chat["chat_template_kwargs"]["enable_thinking"], false);
+            } else {
+                assert!(chat.get("chat_template_kwargs").is_none());
+            }
+        }
+        request.messages.insert(
+            0,
+            Message {
+                role: Role::System,
+                content: "system context".into(),
+            },
+        );
+        assert_eq!(
+            build_chat_payload(&phi.chat, "alias", &request, &[], false),
+            Err(Error::UnsupportedSystemRole)
+        );
+        let chat = build_chat_payload(&qwen.chat, "alias", &request, &[], false).unwrap();
+        assert_eq!(chat["messages"][0]["role"], "system");
+    }
+
+    #[test]
     fn multimodal_payload_refuses_when_vision_unsupported_and_serializes_when_supported() {
         let request = ChatRequest {
             messages: vec![crate::Message {
@@ -574,10 +646,23 @@ mod tests {
             preview_rgba: vec![0; 16],
         };
         assert_eq!(
-            build_chat_payload("qevu-test", &request, std::slice::from_ref(&img), false),
+            build_chat_payload(
+                &Resources::fixture().chat,
+                "qevu-test",
+                &request,
+                std::slice::from_ref(&img),
+                false
+            ),
             Err(Error::Unsupported)
         );
-        let payload = build_chat_payload("qevu-test", &request, &[img], true).unwrap();
+        let payload = build_chat_payload(
+            &Resources::fixture().chat,
+            "qevu-test",
+            &request,
+            &[img],
+            true,
+        )
+        .unwrap();
         assert_eq!(payload["messages"][0]["content"][0]["type"], "text");
         assert_eq!(
             payload["messages"][0]["content"][1]["image_url"]["url"],

@@ -1,6 +1,6 @@
 //! [INPUT]: Temporary app-data roots, synthetic GGUF bytes and in-memory HTTP responses.
-//! [OUTPUT]: Isolated manager lifecycle, filesystem and HTTP protocol cases.
-//! [POS]: Private crate tests. Production embeds only the pinned manifest.
+//! [OUTPUT]: Catalog lookup, per-model jobs, shared leases and HTTP protocol cases.
+//! [POS]: Private crate tests. Production embeds only the pinned manifests.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 use super::*;
@@ -13,12 +13,16 @@ use std::future::ready;
 const DATA: &[u8] = b"GGUFsynthetic text artifact";
 const TAG: &str = "\"fixture-v1\"";
 const TEXT: ArtifactId = ArtifactId::Text;
+const GEMMA: &str = "google/gemma-4-E2B-it-qat-q4_0-gguf";
+const QWEN: &str = "Qwen/Qwen2.5-1.5B-Instruct-GGUF";
+const PHI: &str = "microsoft/Phi-3-mini-4k-instruct-gguf";
 
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
     manager: ModelManager,
     manifest: String,
+    optional: String,
 }
 
 impl Fixture {
@@ -31,17 +35,33 @@ impl Fixture {
             file["sha256"] = hex::encode(Sha256::digest(DATA)).into();
         }
         let manifest = json.to_string();
-        let manager = ModelManager::from_manifest(&root, &manifest).unwrap();
+        let mut catalog: serde_json::Value = serde_json::from_str(catalog::PINNED_CATALOG).unwrap();
+        for model in catalog["models"].as_array_mut().unwrap() {
+            let file = &mut model["files"][0];
+            file["bytes"] = DATA.len().into();
+            file["sha256"] = hex::encode(Sha256::digest(DATA)).into();
+        }
+        let optional = catalog.to_string();
+        let manager = ModelManager::from_catalog(&root, &manifest, &optional).unwrap();
         Self {
             _dir: dir,
             root,
             manager,
             manifest,
+            optional,
         }
     }
 
     fn reopen(&self) -> Result<ModelManager> {
-        ModelManager::from_manifest(&self.root, &self.manifest)
+        ModelManager::from_catalog(&self.root, &self.manifest, &self.optional)
+    }
+
+    fn paths(&self) -> Paths {
+        self.manager.paths(self.manager.artifact(TEXT))
+    }
+
+    fn job(&self, model_id: &str) -> ModelDownload {
+        self.manager.approve_model_download(model_id).unwrap()
     }
 
     fn import(&self, id: ArtifactId, bytes: &[u8]) -> Result<()> {
@@ -56,31 +76,27 @@ impl Fixture {
     }
 
     fn seed_partial(&self, prefix: &[u8]) {
-        let (spec, paths) = self.manager.entry(TEXT);
+        let spec = self.manager.artifact(TEXT);
+        let paths = self.paths();
         fs::write(&paths.part, prefix).unwrap();
         fs::write(&paths.tag, format!("{}\n{TAG}", spec.sha256)).unwrap();
     }
 
     async fn receive(&self, expect_resume: bool, response: reqwest::Response) -> Result<()> {
-        self.manager
-            .transfer(
-                DownloadGrant::host_approved(TEXT),
-                &Cancellation::default(),
-                &mut |_| {},
-                |r| {
-                    assert_eq!(r.is_some(), expect_resume);
-                    if let Some(r) = r {
-                        assert_eq!(
-                            r,
-                            Resume {
-                                offset: 4,
-                                tag: TAG.into()
-                            }
-                        );
-                    }
-                    ready(Ok(response))
-                },
-            )
+        self.job(GEMMA)
+            .transfer(&mut |_| {}, |r| {
+                assert_eq!(r.is_some(), expect_resume);
+                if let Some(r) = r {
+                    assert_eq!(
+                        r,
+                        Resume {
+                            offset: 4,
+                            tag: TAG.into()
+                        }
+                    );
+                }
+                ready(Ok(response))
+            })
             .await
     }
 }
@@ -128,7 +144,7 @@ fn offline_import_rejects_bad_replacements_and_keeps_roles_independent() {
 fn rechecks_integrity_after_restart_for_runtime() {
     let f = Fixture::new();
     f.import(TEXT, DATA).unwrap();
-    fs::write(f.manager.entry(TEXT).1.active, vec![0; DATA.len()]).unwrap();
+    fs::write(f.paths().active, vec![0; DATA.len()]).unwrap();
     let reopened = f.reopen().unwrap();
     assert_eq!(reopened.status(TEXT).unwrap(), Status::Corrupt);
     assert!(matches!(reopened.lease(TEXT), Err(Error::DigestMismatch)));
@@ -200,13 +216,11 @@ async fn malformed_partial_responses_and_corrupt_streams_never_promote() {
 async fn interrupted_stream_preserves_progress_and_excludes_other_writers() {
     let f = Fixture::new();
     let other = f.reopen().unwrap();
-    let cancel = Cancellation::default();
+    let job = f.job(GEMMA);
+    let cancel = job.cancellation();
     let mut written = Vec::new();
-    let result = f
-        .manager
+    let result = job
         .transfer(
-            DownloadGrant::host_approved(TEXT),
-            &cancel,
             &mut |p| {
                 if p.phase == Phase::Downloading && p.completed > 0 {
                     written.push(p.completed);
@@ -233,27 +247,17 @@ async fn request_failure_keeps_resumable_prefix_and_cancel_interrupts_idle_reque
     let f = Fixture::new();
     f.seed_partial(&DATA[..4]);
     let result = f
-        .manager
-        .transfer(
-            DownloadGrant::host_approved(TEXT),
-            &Cancellation::default(),
-            &mut |_| {},
-            |_| ready(Err(Error::Network)),
-        )
+        .job(GEMMA)
+        .transfer(&mut |_| {}, |_| ready(Err(Error::Network)))
         .await;
     assert_eq!(result, Err(Error::Network));
-    let cancel = Cancellation::default();
-    let result = f
-        .manager
-        .transfer(
-            DownloadGrant::host_approved(TEXT),
-            &cancel,
-            &mut |_| {},
-            |_| {
-                cancel.cancel();
-                std::future::pending()
-            },
-        )
+    let job = f.job(GEMMA);
+    let cancel = job.cancellation();
+    let result = job
+        .transfer(&mut |_| {}, |_| {
+            cancel.cancel();
+            std::future::pending()
+        })
         .await;
     assert_eq!(result, Err(Error::Cancelled));
     assert_eq!(
@@ -265,7 +269,7 @@ async fn request_failure_keeps_resumable_prefix_and_cancel_interrupts_idle_reque
 #[test]
 fn startup_cleanup_is_scoped_and_rejects_invalid_resume_records() {
     let f = Fixture::new();
-    let paths = f.manager.entry(TEXT).1;
+    let paths = f.paths();
     let unrelated = f.root.join("models/unrelated.part");
     fs::write(&unrelated, b"keep").unwrap();
     for tag in ["W/\"invalid\"", "bad", &"a".repeat(400)] {
@@ -323,7 +327,7 @@ fn prevents_escape_and_aliases() {
     ));
     let outside = f.root.join("outside");
     fs::write(&outside, b"private").unwrap();
-    let paths = f.manager.entry(TEXT).1;
+    let paths = f.paths();
     fs::hard_link(&outside, &paths.part).unwrap();
     assert_eq!(f.manager.discard_partial(TEXT), Err(Error::UnsafePath));
     assert_eq!(fs::read(&outside).unwrap(), b"private");
@@ -359,15 +363,12 @@ async fn body_read_failure_can_resume_after_process_restart() {
     let manager = f.reopen().unwrap();
     let range = format!("bytes 4-{}/{}", DATA.len() - 1, DATA.len());
     manager
-        .transfer(
-            DownloadGrant::host_approved(TEXT),
-            &Cancellation::default(),
-            &mut |_| {},
-            |r| {
-                assert_eq!(r.unwrap().offset, 4);
-                ready(Ok(reply(206, TAG, Some(&range), &DATA[4..])))
-            },
-        )
+        .approve_model_download(GEMMA)
+        .unwrap()
+        .transfer(&mut |_| {}, |r| {
+            assert_eq!(r.unwrap().offset, 4);
+            ready(Ok(reply(206, TAG, Some(&range), &DATA[4..])))
+        })
         .await
         .unwrap();
     assert_eq!(manager.status(TEXT).unwrap(), Status::Ready);
@@ -468,7 +469,7 @@ fn removal_deletes_all_artifact_files_and_canary_errors_never_leak() {
     let canary_secret = "CANARY_MODEL_SECRET_5544";
     f.import(TEXT, DATA).unwrap();
     f.seed_partial(&DATA[..4]);
-    let paths = f.manager.entry(TEXT).1;
+    let paths = f.paths();
     fs::write(&paths.import, canary_secret.as_bytes()).unwrap();
     f.manager.remove(TEXT).unwrap();
     assert!(!paths.active.exists());
@@ -481,4 +482,214 @@ fn removal_deletes_all_artifact_files_and_canary_errors_never_leak() {
         .err()
         .unwrap();
     assert!(!format!("{err} {err:?}").contains(canary_secret));
+}
+
+#[test]
+fn catalog_resolves_only_exact_pinned_ids_and_keeps_gemma_first() {
+    let f = Fixture::new();
+    let manager = ModelManager::open(&f.root).unwrap();
+    let ids: Vec<_> = manager
+        .catalog()
+        .iter()
+        .map(|m| m.model_id.as_str())
+        .collect();
+    assert_eq!(ids, [GEMMA, QWEN, PHI]);
+    assert_eq!(manager.manifest().model_id, GEMMA);
+    assert_eq!(manager.list().len(), 2);
+    assert_eq!(
+        manager.model(GEMMA).unwrap().text().name,
+        "gemma-4-E2B_q4_0-it.gguf"
+    );
+    assert_eq!(manager.model(QWEN).unwrap().text().bytes, 1_117_320_736);
+    assert_eq!(manager.model(PHI).unwrap().text().bytes, 2_393_231_072);
+    for id in [QWEN, PHI] {
+        let model = manager.model(id).unwrap();
+        assert_eq!(model.qualification_status.as_deref(), Some("unqualified"));
+        assert_eq!(model.text().role, TEXT);
+    }
+    for bad in [
+        "",
+        "qwen/Qwen2.5-1.5B-Instruct-GGUF",
+        "../gemma-4-E2B_q4_0-it.gguf",
+        "https://huggingface.co/Qwen/model",
+        "Qwen/Qwen2.5-1.5B-Instruct-GGUF ",
+    ] {
+        assert_eq!(manager.model(bad).err(), Some(Error::UnknownModel));
+        assert_eq!(
+            manager.approve_model_download(bad).err(),
+            Some(Error::UnknownModel)
+        );
+        assert_eq!(manager.model_status(bad), Err(Error::UnknownModel));
+        assert_eq!(manager.lease_model(bad).err(), Some(Error::UnknownModel));
+        assert_eq!(manager.remove_model(bad), Err(Error::UnknownModel));
+    }
+}
+
+#[test]
+fn catalog_rejects_duplicate_ids_aliased_files_traversal_and_unpinned_urls() {
+    let catalog: serde_json::Value = serde_json::from_str(catalog::PINNED_CATALOG).unwrap();
+    for (field, value) in [
+        ("/schema_version", serde_json::json!(2)),
+        ("/models/0/files/0/role", "projector".into()),
+        ("/models/0/files/0/bytes", 0.into()),
+        ("/models/0/files/0/sha256", "bad".into()),
+        (
+            "/models/0/candidate_capabilities/template_sha256",
+            "bad".into(),
+        ),
+        (
+            "/models/0/candidate_capabilities/supports_system_role",
+            serde_json::Value::Null,
+        ),
+        ("/models/0/files/0/url", "https://evil.invalid/file".into()),
+    ] {
+        let mut bad = catalog.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        assert_eq!(
+            catalog::parse(PINNED_MANIFEST, &bad.to_string()).err(),
+            Some(Error::InvalidManifest)
+        );
+    }
+    for (id, name) in [
+        (PHI, "other.gguf"),
+        ("owner/..", "other.gguf"),
+        (QWEN, "../escape.gguf"),
+        (QWEN, "GEMMA-4-E2B_Q4_0-IT.gguf"),
+    ] {
+        let mut bad = catalog.clone();
+        let record = &mut bad["models"][0];
+        let revision = record["immutable_revision"].as_str().unwrap().to_owned();
+        record["model_id"] = id.into();
+        record["files"][0]["name"] = name.into();
+        record["files"][0]["url"] =
+            format!("https://huggingface.co/{id}/resolve/{revision}/{name}").into();
+        assert_eq!(
+            catalog::parse(PINNED_MANIFEST, &bad.to_string()).err(),
+            Some(Error::InvalidManifest)
+        );
+    }
+}
+
+#[tokio::test]
+async fn pending_model_job_is_exclusive_and_cancellation_is_scoped_to_one_attempt() {
+    let f = Fixture::new();
+    let job = f.job(QWEN);
+    let other = f.reopen().unwrap();
+    assert_eq!(other.model_status(QWEN), Ok(Status::Busy));
+    assert_eq!(other.remove_model(QWEN), Err(Error::Busy));
+    for id in [QWEN, PHI, GEMMA] {
+        assert_eq!(other.approve_model_download(id).err(), Some(Error::Busy));
+    }
+    let cancel = job.cancellation();
+    cancel.cancel();
+    assert_eq!(
+        job.download(|_| panic!("cancelled before dispatch")).await,
+        Err(Error::Cancelled)
+    );
+    let retry = f.job(QWEN);
+    cancel.cancel();
+    retry
+        .transfer(&mut |_| {}, |_| ready(Ok(reply(200, TAG, None, DATA))))
+        .await
+        .unwrap();
+    assert_eq!(other.model_status(QWEN), Ok(Status::Ready));
+    assert_eq!(other.model_status(PHI), Ok(Status::Missing));
+    assert_eq!(other.status(TEXT), Ok(Status::Missing));
+}
+
+#[tokio::test]
+async fn optional_download_resumes_after_restart_and_checks_digest_before_promotion() {
+    let f = Fixture::new();
+    f.import(TEXT, DATA).unwrap();
+    let job = f.job(PHI);
+    let cancel = job.cancellation();
+    let result = job
+        .transfer(
+            &mut |p| {
+                if p.phase == Phase::Downloading && p.completed == 4 {
+                    cancel.cancel();
+                }
+            },
+            |_| ready(Ok(reply(200, TAG, None, &DATA[..4]))),
+        )
+        .await;
+    assert_eq!(result, Err(Error::Cancelled));
+    let manager = f.reopen().unwrap();
+    assert_eq!(manager.model_status(PHI), Ok(Status::Partial { bytes: 4 }));
+    let range = format!("bytes 4-{}/{}", DATA.len() - 1, DATA.len());
+    let mut events = Vec::new();
+    manager
+        .approve_model_download(PHI)
+        .unwrap()
+        .transfer(&mut |p| events.push((p.phase, p.completed)), |resume| {
+            assert_eq!(resume.unwrap().offset, 4);
+            ready(Ok(reply(206, TAG, Some(&range), &DATA[4..])))
+        })
+        .await
+        .unwrap();
+    assert_eq!(events[0], (Phase::Downloading, 4));
+    assert_eq!(events.last(), Some(&(Phase::Verifying, DATA.len() as u64)));
+    let lease = manager.lease_model(PHI).unwrap();
+    assert_eq!(fs::read(lease.path()).unwrap(), DATA);
+    assert_eq!(f.manager.remove_model(PHI), Err(Error::Busy));
+    assert_eq!(
+        f.manager.approve_model_download(PHI).err(),
+        Some(Error::Busy)
+    );
+    drop(lease);
+    manager.remove_model(PHI).unwrap();
+    for (bytes, expected) in [
+        (vec![0; DATA.len()], Error::DigestMismatch),
+        (vec![0; DATA.len() + 1], Error::SizeMismatch),
+    ] {
+        let result = f
+            .job(PHI)
+            .transfer(&mut |_| {}, |_| ready(Ok(reply(200, TAG, None, &bytes))))
+            .await;
+        assert_eq!(result, Err(expected));
+        assert_eq!(manager.model_status(PHI), Ok(Status::Missing));
+    }
+    assert_eq!(manager.model_status(GEMMA), Ok(Status::Ready));
+}
+
+#[test]
+fn offline_model_import_reports_pinned_id_and_preserves_legacy_leases() {
+    let f = Fixture::new();
+    f.import(TEXT, DATA).unwrap();
+    let lease = f.manager.lease(TEXT).unwrap();
+    let manager = f.reopen().unwrap();
+    assert_eq!(manager.lease_model(GEMMA).unwrap().path(), lease.path());
+    assert_eq!(manager.remove_model(GEMMA), Err(Error::Busy));
+    let selected = f.root.join("optional.gguf");
+    fs::write(&selected, DATA).unwrap();
+    let mut events = Vec::new();
+    manager
+        .import_model(
+            QWEN,
+            ApprovedFile::open(&selected).unwrap(),
+            &Cancellation::default(),
+            |event| events.push(serde_json::to_value(event).unwrap()),
+        )
+        .unwrap();
+    assert_eq!(events[0]["phase"], "importing");
+    assert_eq!(
+        events.last().unwrap(),
+        &serde_json::json!({
+            "model_id": QWEN,
+            "role": "text",
+            "phase": "verifying",
+            "completed": DATA.len(),
+            "total": DATA.len()
+        })
+    );
+    let active = manager.lease_model(QWEN).unwrap().path().to_owned();
+    fs::write(active, vec![0; DATA.len()]).unwrap();
+    let reopened = f.reopen().unwrap();
+    assert_eq!(reopened.has_model_file(QWEN), Ok(true));
+    assert_eq!(reopened.model_status(QWEN), Ok(Status::Corrupt));
+    assert_eq!(
+        reopened.lease_model(QWEN).err(),
+        Some(Error::DigestMismatch)
+    );
+    assert_eq!(reopened.status(TEXT), Ok(Status::Ready));
 }

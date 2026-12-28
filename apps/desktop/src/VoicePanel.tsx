@@ -1,48 +1,49 @@
 /**
- * [INPUT]: Native offline voice capabilities, volatile recording state, and transcript previews.
- * [OUTPUT]: Separate offline dictation and speech controls, including capability states and capture cleanup.
- * [POS]: Disables mic/TTS when no qualified offline engine is present; never enables always-listening.
+ * [INPUT]: Offline voice IPC supplies device support, capture status, transcripts and local speech synthesis.
+ * [OUTPUT]: VoicePanel pairs explicit microphone controls and an editable transcript with a speech preview.
+ * [POS]: SettingsPage mounts this panel while visible. Only this panel's recordings are polled and cancelled.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { SettingsNotice } from "./SettingsNotice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioLinesIcon } from "./AudioLinesIcon";
 import {
 	cancelVoiceRecording,
 	getVoiceCapabilities,
+	getVoiceLiveStatus,
 	speakOfflineText,
 	startVoiceRecording,
 	stopVoiceRecording,
 	type VoiceCapabilities,
+	type VoiceLiveStatus,
 } from "./lib/ipc/voice";
+import { Button, SettingsGroup, SettingsRow } from "./ui/primitives";
+import "./voice-panel.css";
+
+const speechLimit = 2000;
+type VoiceAction = "start" | "stop" | "cancel" | "speak";
 
 export function VoicePanel() {
-	const [checking, setChecking] = useState(true);
 	const [capabilities, setCapabilities] = useState<VoiceCapabilities | null>(
 		null,
 	);
-	const mounted = useRef(false);
-	const ownsCapture = useRef(false);
-	const [operation, setOperation] = useState<
-		"start" | "stop" | "cancel" | "speak" | null
-	>(null);
+	const [lookupFailed, setLookupFailed] = useState(false);
 	const [recording, setRecording] = useState(false);
-	const [transcript, setTranscript] = useState("");
+	const [live, setLive] = useState<VoiceLiveStatus | null>(null);
+	const [transcript, setTranscript] = useState<string | null>(null);
 	const [ttsInput, setTtsInput] = useState("");
-	const [error, setError] = useState("");
+	const [pending, setPending] = useState<VoiceAction | null>(null);
+	const [inputError, setInputError] = useState("");
+	const [outputError, setOutputError] = useState("");
+	const mounted = useRef(false);
+	const owned = useRef(false);
 
 	const refresh = useCallback(async () => {
-		setChecking(true);
-		setError("");
+		setLookupFailed(false);
+		setCapabilities(null);
 		try {
-			const caps = await getVoiceCapabilities();
-			setCapabilities(caps);
-			setRecording(caps.recording);
+			setCapabilities(await getVoiceCapabilities());
 		} catch {
-			setCapabilities(null);
-			setError("Couldn’t inspect offline voice capabilities.");
-		} finally {
-			setChecking(false);
+			setLookupFailed(true);
 		}
 	}, []);
 
@@ -51,224 +52,297 @@ export function VoicePanel() {
 		void refresh();
 		return () => {
 			mounted.current = false;
-			if (ownsCapture.current) {
-				ownsCapture.current = false;
-				void cancelVoiceRecording().catch(() => {});
-			}
+			if (owned.current) void cancelVoiceRecording().catch(() => {});
 		};
 	}, [refresh]);
 
-	async function handleStart() {
-		if (operation) return;
-		setOperation("start");
-		setError("");
-		try {
-			await startVoiceRecording();
-			if (!mounted.current) {
-				await cancelVoiceRecording();
-				return;
+	useEffect(() => {
+		if (!recording || pending) return;
+		let disposed = false;
+		let timer: number;
+		async function poll() {
+			try {
+				const status = await getVoiceLiveStatus();
+				if (disposed) return;
+				if (!status.recording) {
+					owned.current = false;
+					setRecording(false);
+					setLive(null);
+					setInputError(
+						status.error || "Recording ended unexpectedly. Try again.",
+					);
+					return;
+				}
+				setLive(status);
+			} catch {
+				if (disposed) return;
+				// A failed status read does not mean the microphone stopped.
+				setLive(null);
 			}
-			ownsCapture.current = true;
-			setRecording(true);
-		} catch (err) {
-			setError(
-				err instanceof Error
-					? err.message
-					: typeof err === "string"
-						? err
-						: "Offline voice recording unavailable.",
-			);
-		} finally {
-			setOperation(null);
+			timer = window.setTimeout(poll, 120);
 		}
-	}
+		timer = window.setTimeout(poll, 120);
+		return () => {
+			disposed = true;
+			window.clearTimeout(timer);
+		};
+	}, [recording, pending]);
 
-	async function handleStop() {
-		if (operation) return;
-		setOperation("stop");
+	async function run(action: VoiceAction) {
+		if (pending) return;
+		setPending(action);
+		const setError = action === "speak" ? setOutputError : setInputError;
 		setError("");
 		try {
-			const preview = await stopVoiceRecording();
-			ownsCapture.current = false;
-			setTranscript(preview);
-			setRecording(false);
+			switch (action) {
+				case "start":
+					await startVoiceRecording();
+					if (!mounted.current) {
+						await cancelVoiceRecording();
+						return;
+					}
+					owned.current = true;
+					setRecording(true);
+					setTranscript(null);
+					setLive(null);
+					break;
+				case "stop":
+					setTranscript((await stopVoiceRecording()).trim());
+					break;
+				case "cancel":
+					await cancelVoiceRecording();
+					owned.current = false;
+					setRecording(false);
+					setLive(null);
+					break;
+				case "speak":
+					await speakOfflineText(ttsInput);
+					break;
+			}
 		} catch (err) {
-			setRecording(false);
+			const message =
+				err instanceof Error ? err.message : typeof err === "string" ? err : "";
 			setError(
-				err instanceof Error
-					? err.message
-					: typeof err === "string"
-						? err
-						: "Couldn’t transcribe offline audio.",
+				message ||
+					(action === "speak"
+						? "Couldn’t read this text aloud offline. Try again."
+						: "Couldn’t complete dictation. Check microphone access and try again."),
 			);
 		} finally {
-			setOperation(null);
+			if (action === "stop") {
+				owned.current = false;
+				setRecording(false);
+				setLive(null);
+			}
+			setPending(null);
 		}
 	}
 
-	async function handleCancel() {
-		if (operation) return;
-		setOperation("cancel");
-		setError("");
-		try {
-			await cancelVoiceRecording();
-			ownsCapture.current = false;
-			setRecording(false);
-			setTranscript("");
-		} catch {
-			setError("Couldn’t cancel recording. Try again.");
-		} finally {
-			setOperation(null);
+	const offline =
+		capabilities?.cloudFallbackBlocked && !capabilities.alwaysListening;
+	const sttReady = offline && capabilities.sttAvailable;
+	const ttsReady = offline && capabilities.ttsAvailable;
+	const inChat = capabilities?.recording;
+	const busy = pending !== null;
+	const checking = !capabilities && !lookupFailed;
+	const reason =
+		capabilities && !offline
+			? "Qevu couldn’t confirm that voice runs offline and listens only on request."
+			: capabilities?.reason;
+	const length = Array.from(ttsInput).length;
+	const tooLong = length > speechLimit;
+	const canSpeak =
+		ttsReady && !busy && !recording && !inChat && !tooLong && !!ttsInput.trim();
+
+	function speechHelp() {
+		if (checking) return "Checking for a local voice…";
+		if (lookupFailed) return "Check device support again to enable speech.";
+		if (!ttsReady) {
+			if (sttReady && reason) return reason;
+			return "Offline speech output is unavailable on this device.";
 		}
+		if (recording || inChat) return "Finish recording before playing speech.";
+		return "Your device reads this text offline.";
 	}
 
-	async function handleSpeak(event: React.FormEvent) {
-		event.preventDefault();
-		if (operation || !ttsInput.trim()) return;
-		setOperation("speak");
-		setError("");
-		try {
-			await speakOfflineText(ttsInput);
-		} catch (err) {
-			setError(
-				err instanceof Error
-					? err.message
-					: typeof err === "string"
-						? err
-						: "Offline speech synthesis unavailable.",
+	function microphoneStatus() {
+		if (checking)
+			return <span role="status">Checking offline speech support…</span>;
+		if (lookupFailed)
+			return <span role="alert">Couldn’t check offline speech support.</span>;
+		if (inChat) return "Finish the active recording in chat first.";
+		if (!sttReady)
+			return (
+				<span role="note">
+					{reason || "Offline dictation is unavailable on this device."}
+				</span>
 			);
-		} finally {
-			setOperation(null);
+		if (pending === "start")
+			return (
+				<span role="status">Waiting for microphone and speech access…</span>
+			);
+		if (pending === "stop")
+			return <span role="status">Preparing your transcript…</span>;
+		if (pending === "cancel")
+			return <span role="status">Discarding recording…</span>;
+		if (recording) {
+			return (
+				<>
+					<span role="status">Recording active (volatile memory only)</span>
+					{live && Number.isFinite(live.level) && (
+						<meter
+							aria-label="Microphone level"
+							min={0}
+							max={100}
+							value={live.level}
+						/>
+					)}
+				</>
+			);
 		}
+		return "Allow microphone and speech access when prompted. Stop to review your transcript.";
 	}
-
-	const sttReady = Boolean(capabilities?.sttAvailable);
-	const ttsReady = Boolean(capabilities?.ttsAvailable);
 
 	return (
-		<section className="pref-stack" aria-label="Optional offline voice">
-			<div className="pref-group">
-				<div className="pref-row">
-					<div className="pref-copy">
-						<h4 id="settings-voice-input-heading" tabIndex={-1}>
-							Voice input
-						</h4>
-						<p>
-							Record only when you choose. Audio stays in memory; you can edit
-							the transcript or discard it.
-						</p>
-					</div>
-					<span
-						className="pref-badge"
-						data-tone={sttReady ? "success" : "neutral"}
-					>
-						{capabilities
-							? sttReady
-								? "Available"
-								: "Unavailable"
-							: error
-								? "Status unknown"
-								: "Checking…"}
-					</span>
-				</div>
-				{capabilities?.reason && (!sttReady || !ttsReady) && (
-					<p role="note">{capabilities.reason}</p>
-				)}
-				{recording && (
-					<SettingsNotice kind="warning">
-						Recording is active. Audio stays in memory.
-					</SettingsNotice>
-				)}
-				<div className="voice-controls">
-					{!recording ? (
-						<button
-							type="button"
-							disabled={!sttReady || Boolean(operation)}
-							onClick={handleStart}
-						>
-							<AudioLinesIcon size={16} />
-							Start voice input
-						</button>
+		<section className="qv-voice-panel" aria-label="Optional offline voice">
+			<SettingsGroup
+				title="Dictation"
+				description="Audio stays in volatile memory only. Leaving this page discards a recording started here."
+			>
+				<SettingsRow
+					label={
+						<span className="qv-voice-mic" data-recording={recording}>
+							<AudioLinesIcon size={18} />
+							Microphone
+						</span>
+					}
+					description={microphoneStatus()}
+				>
+					{recording ? (
+						<>
+							<Button
+								variant="primary"
+								disabled={busy}
+								onClick={() => run("stop")}
+							>
+								Stop and preview
+							</Button>
+							<Button disabled={busy} onClick={() => run("cancel")}>
+								Cancel recording
+							</Button>
+						</>
 					) : (
 						<>
-							<button
-								type="button"
-								disabled={Boolean(operation)}
-								onClick={handleStop}
+							<Button
+								variant="primary"
+								disabled={busy || !sttReady || inChat}
+								onClick={() => run("start")}
 							>
-								<AudioLinesIcon size={16} active />
-								Stop and preview
-							</button>
-							<button
-								type="button"
-								disabled={Boolean(operation)}
-								onClick={handleCancel}
-							>
-								Cancel recording
-							</button>
+								Start voice input
+							</Button>
+							{!checking && (!sttReady || inChat) && (
+								<Button disabled={busy} onClick={refresh}>
+									Check again
+								</Button>
+							)}
 						</>
 					)}
-				</div>
-				{transcript && (
-					<div className="pref-form">
-						<label htmlFor="voice-transcript-preview">Transcript preview</label>
-						<textarea
-							id="voice-transcript-preview"
-							rows={3}
-							value={transcript}
-							onChange={(e) => setTranscript(e.target.value)}
-						/>
-						<button type="button" onClick={() => setTranscript("")}>
-							Discard transcript
-						</button>
+				</SettingsRow>
+				{(inputError || live?.error) && (
+					<p role="alert">{inputError || live?.error}</p>
+				)}
+				{(recording || transcript !== null) && (
+					<div className="qv-voice-transcript">
+						<SettingsRow
+							label="Transcript preview"
+							htmlFor="voice-transcript-preview"
+						>
+							<textarea
+								id="voice-transcript-preview"
+								rows={3}
+								readOnly={recording}
+								placeholder={
+									recording ? "Listening for speech…" : "No text to preview."
+								}
+								value={
+									recording
+										? (live?.partialTranscript ?? "")
+										: (transcript ?? "")
+								}
+								onChange={(event) => setTranscript(event.target.value)}
+							/>
+							{!recording && (
+								<div className="qv-voice-footer">
+									<span className="qv-description" role="status">
+										{transcript
+											? "Edit or copy the text here."
+											: "Try recording again."}
+									</span>
+									<Button onClick={() => setTranscript(null)}>
+										Discard transcript
+									</Button>
+								</div>
+							)}
+						</SettingsRow>
 					</div>
 				)}
-			</div>
-			<form className="pref-group pref-form" onSubmit={handleSpeak}>
-				<div className="pref-row">
-					<div className="pref-copy">
-						<h4 id="settings-voice-output-heading" tabIndex={-1}>
-							Spoken output
-						</h4>
-						<p>Listen to a short piece of text using an offline voice.</p>
-					</div>
-					<span
-						className="pref-badge"
-						data-tone={ttsReady ? "success" : "neutral"}
-					>
-						{capabilities
-							? ttsReady
-								? "Available"
-								: "Unavailable"
-							: error
-								? "Status unknown"
-								: "Checking…"}
-					</span>
-				</div>
-				<label htmlFor="voice-tts-text">Read aloud offline</label>
-				<input
-					id="voice-tts-text"
-					placeholder="Text to read aloud"
-					type="text"
-					value={ttsInput}
-					disabled={!ttsReady}
-					onChange={(e) => setTtsInput(e.target.value)}
-				/>
-				<button
-					type="submit"
-					disabled={!ttsReady || Boolean(operation) || !ttsInput.trim()}
+			</SettingsGroup>
+
+			<SettingsGroup title="Speech output">
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (canSpeak) void run("speak");
+					}}
 				>
-					Speak offline
-				</button>
-			</form>
-			{error && (
-				<SettingsNotice
-					kind="error"
-					retry={!capabilities && !checking ? () => void refresh() : undefined}
-				>
-					{error}
-				</SettingsNotice>
-			)}
+					<SettingsRow label="Text to read aloud" htmlFor="voice-tts-text">
+						<textarea
+							id="voice-tts-text"
+							rows={3}
+							placeholder={
+								ttsReady
+									? "Type or paste a sentence to hear it offline."
+									: undefined
+							}
+							value={ttsInput}
+							disabled={!ttsReady || pending === "speak"}
+							aria-describedby={
+								tooLong ? "voice-speech-help voice-length" : "voice-speech-help"
+							}
+							aria-invalid={tooLong}
+							onChange={(event) => {
+								setTtsInput(event.target.value);
+								setOutputError("");
+							}}
+						/>
+						<div className="qv-voice-footer">
+							<span id="voice-speech-help" className="qv-description">
+								{speechHelp()}
+							</span>
+							{ttsReady && (
+								<span
+									id="voice-length"
+									className="qv-description"
+									role={tooLong ? "alert" : undefined}
+								>
+									{tooLong
+										? "Limit speech to 2,000 characters."
+										: `${length} / ${speechLimit}`}
+								</span>
+							)}
+							{sttReady && !ttsReady && !inChat && (
+								<Button disabled={busy || recording} onClick={refresh}>
+									Check again
+								</Button>
+							)}
+							<Button type="submit" disabled={!canSpeak}>
+								{pending === "speak" ? "Starting speech…" : "Speak offline"}
+							</Button>
+						</div>
+					</SettingsRow>
+					{outputError && <p role="alert">{outputError}</p>}
+				</form>
+			</SettingsGroup>
 		</section>
 	);
 }

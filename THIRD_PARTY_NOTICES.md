@@ -41,12 +41,17 @@ SOFTWARE.
 
 ## 2. Separately Provisioned Model Weights (Not Bundled)
 
-When the user explicitly downloads or imports the supported model:
+The default model is available by explicit download or offline import.
 
 - **Model ID:** `google/gemma-4-E2B-it-qat-q4_0-gguf`
 - **Pinned repository revision:** `675cff42a74c774d6cb76f76d8eacb49b48c9b93`
 - **Model card:** <https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/blob/675cff42a74c774d6cb76f76d8eacb49b48c9b93/README.md>
 - **License:** `Apache-2.0` (per `runtime/gemma-e2b.json` and the upstream model card; see also <https://ai.google.dev/gemma/docs/gemma_4_license>)
+
+Optional text models are available separately. The catalog in `runtime/models.json` pins the exact GGUF files and checksums.
+
+- [Qwen2.5 1.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/README.md) · [Apache-2.0](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/LICENSE)
+- [Microsoft Phi-3 Mini 4K Instruct](https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/a64113399c2f6b8ad3e11c394733a2ddadaa7f33/README.md) · [MIT](https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/a64113399c2f6b8ad3e11c394733a2ddadaa7f33/LICENSE) · [Notices](https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/a64113399c2f6b8ad3e11c394733a2ddadaa7f33/NOTICE.md)
 
 ## 3. Rust Workspace Dependencies (`Cargo.lock`)
 

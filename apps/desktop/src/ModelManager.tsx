@@ -1,10 +1,9 @@
 /**
  * [INPUT]: The models IPC adapter supplies inventory, command results and transfer progress.
- * [OUTPUT]: Model inventory and installation, with per-file details, transfer progress, and verifiable states.
+ * [OUTPUT]: ModelManager guides installation and reports the text model's inventory status.
  * [POS]: Desktop model provisioning view. Each row owns its transfer and cancellation state.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { SettingsNotice } from "./SettingsNotice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	cancelModel,
@@ -164,9 +163,7 @@ function Artifact({
 	return (
 		<section className="artifact" aria-labelledby={`model-${role}`}>
 			<div className="artifact-head">
-				<h3 id={`model-${role}`} tabIndex={-1}>
-					{title}
-				</h3>
+				<h3 id={`model-${role}`}>{title}</h3>
 				<output
 					className={
 						inventoryFailed ||
@@ -191,25 +188,20 @@ function Artifact({
 					The projector is for image input. You can skip it for text chat.
 				</p>
 			)}
-			<details className="pref-disclosure">
-				<summary>
-					File details <span aria-hidden="true">·</span> {size(model.bytes)}
-				</summary>
-				<div className="artifact-meta">
-					<span className="filename">{model.name}</span>
-					<span className="artifact-meta-sep" aria-hidden="true">
-						·
-					</span>
-					<span>
-						Expected size {size(model.bytes)} ({model.bytes.toLocaleString()}{" "}
-						bytes)
-					</span>
-					<span className="artifact-meta-sep" aria-hidden="true">
-						·
-					</span>
-					<span>License {model.license}</span>
-				</div>
-			</details>
+			<div className="artifact-meta">
+				<span className="filename">{model.name}</span>
+				<span className="artifact-meta-sep" aria-hidden="true">
+					·
+				</span>
+				<span>
+					Expected size {size(model.bytes)} ({model.bytes.toLocaleString()}{" "}
+					bytes)
+				</span>
+				<span className="artifact-meta-sep" aria-hidden="true">
+					·
+				</span>
+				<span>License {model.license}</span>
+			</div>
 			{progress && (
 				<div className="transfer">
 					<progress
@@ -318,25 +310,13 @@ export function ModelManager({
 	return (
 		<section className="models" aria-labelledby="models-title">
 			<div className="models-heading">
-				<div className="pref-copy">
-					<h4 id="models-title">Model inventory</h4>
-					<p>Download a model or import a matching GGUF file.</p>
-				</div>
+				<h2 id="models-title">Local models</h2>
 				<button type="button" disabled={loading} onClick={refresh}>
 					Refresh status
 				</button>
 			</div>
-			{loading && <SettingsNotice>Checking model files…</SettingsNotice>}
-			{error && (
-				<SettingsNotice kind="error" retry={() => void refresh()}>
-					Couldn’t check model files. {error}
-				</SettingsNotice>
-			)}
-			{!loading && !error && models.length === 0 && (
-				<SettingsNotice>
-					No model files are listed by this build.
-				</SettingsNotice>
-			)}
+			{loading && <output>Checking model files…</output>}
+			{error && <p role="alert">Couldn’t check model files. {error}</p>}
 			{models.map((model) => (
 				<Artifact
 					key={model.role}

@@ -1,35 +1,83 @@
 /**
- * [INPUT]: Tool inventory, selected-file grants, and user-confirmed tool proposals via IPC.
- * [OUTPUT]: File permission inventory, scoped tool forms, action approval and results.
- * [POS]: Desktop UI for LUM-11; previews exact scope and action before Rust executes a tool.
+ * [INPUT]: Native tools IPC supplies specs, read-only file grants, scope previews and bounded results.
+ * [OUTPUT]: Sculpted Calculator keypad workbench, Date & time tool, File reader and explicit permission review.
+ * [POS]: Mounted in the primary Tools workspace from the main sidebar.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-	type ProposedToolCall,
-	type SelectedFileInfo,
-	type ToolPreview,
-	type ToolResult,
-	type ToolSpec,
 	executeToolCall,
 	listSelectedToolFiles,
 	listTools,
+	type ProposedToolCall,
 	previewToolCall,
 	revokeToolFile,
+	type SelectedFileInfo,
 	selectToolFile,
+	type ToolPreview,
+	type ToolResult,
+	type ToolSpec,
 } from "./lib/ipc/tools";
+import { Button, Select, SettingsGroup, SettingsRow } from "./ui/primitives";
+import "./tools-panel.css";
 
-import { SettingsNotice } from "./SettingsNotice";
+const labels = {
+	calculator: "Calculator",
+	current_datetime: "Date and time",
+	read_selected_file: "Read a selected file",
+};
+const tabLabels = {
+	calculator: "Calculator",
+	current_datetime: "Date & time",
+	read_selected_file: "File reader",
+};
+const calcPresets = ["2 + 3 * 4", "(120 * 1.18) / 12", "2^10 - 24"];
+const calcKeys = [
+	{ label: "C", value: "clear", kind: "fn" },
+	{ label: "(", value: "(", kind: "fn" },
+	{ label: ")", value: ")", kind: "fn" },
+	{ label: "÷", value: " / ", kind: "op" },
+	{ label: "7", value: "7", kind: "num" },
+	{ label: "8", value: "8", kind: "num" },
+	{ label: "9", value: "9", kind: "num" },
+	{ label: "×", value: " * ", kind: "op" },
+	{ label: "4", value: "4", kind: "num" },
+	{ label: "5", value: "5", kind: "num" },
+	{ label: "6", value: "6", kind: "num" },
+	{ label: "−", value: " - ", kind: "op" },
+	{ label: "1", value: "1", kind: "num" },
+	{ label: "2", value: "2", kind: "num" },
+	{ label: "3", value: "3", kind: "num" },
+	{ label: "+", value: " + ", kind: "op" },
+	{ label: "0", value: "0", kind: "num" },
+	{ label: ".", value: ".", kind: "num" },
+	{ label: "^", value: "^", kind: "fn" },
+	{ label: "⌫", value: "back", kind: "fn" },
+] as const;
 
-type ToolName = "calculator" | "current_datetime" | "read_selected_file";
+type ToolName = keyof typeof labels;
+
+function isPermissionDenied(error: unknown) {
+	const message = error instanceof Error ? error.message : error;
+	if (typeof message !== "string") return false;
+	try {
+		return JSON.parse(message)?.error === "permission_denied";
+	} catch {
+		return message === "permission_denied";
+	}
+}
+
+function formattedValue(result: ToolResult): string | null {
+	const candidate = result.output?.formatted;
+	return typeof candidate === "string" && candidate.trim() ? candidate : null;
+}
 
 export function ToolsPanel() {
-	const [inventoryReady, setInventoryReady] = useState(false);
 	const [specs, setSpecs] = useState<ToolSpec[]>([]);
 	const [files, setFiles] = useState<SelectedFileInfo[]>([]);
 	const [selectedTool, setSelectedTool] = useState<ToolName>("calculator");
 	const [expression, setExpression] = useState("2 + 3 * 4");
-	const [timezone, setTimezone] = useState<"utc" | "local">("utc");
+	const [timezone, setTimezone] = useState("utc");
 	const [selectedFileId, setSelectedFileId] = useState("");
 	const [pending, setPending] = useState<{
 		proposal: ProposedToolCall;
@@ -38,39 +86,46 @@ export function ToolsPanel() {
 	const [result, setResult] = useState<ToolResult | null>(null);
 	const [status, setStatus] = useState("");
 	const [error, setError] = useState("");
-	const actionLock = useRef(false);
-	const [working, setWorking] = useState(false);
-
-	function beginAction() {
-		if (actionLock.current) return false;
-		actionLock.current = true;
-		setWorking(true);
-		setError("");
-		setStatus("");
-		return true;
-	}
-
-	function finishAction() {
-		actionLock.current = false;
-		setWorking(false);
-	}
+	const [fileStatus, setFileStatus] = useState("");
+	const [fileError, setFileError] = useState("");
+	const [operation, setOperation] = useState<
+		"load" | "file" | "preview" | "approve" | "deny" | null
+	>("load");
+	const busy = operation !== null;
+	const [loaded, setLoaded] = useState(false);
+	const previewRef = useRef<HTMLFieldSetElement>(null);
+	const resultRef = useRef<HTMLHeadingElement>(null);
+	const reviewRef = useRef<HTMLButtonElement>(null);
 
 	const refresh = useCallback(async () => {
+		setOperation("load");
+		setError("");
 		try {
 			const [toolSpecs, grantedFiles] = await Promise.all([
 				listTools(),
 				listSelectedToolFiles(),
 			]);
-			setInventoryReady(true);
-			setSpecs(toolSpecs);
+			const supported = toolSpecs.filter((spec) =>
+				Object.hasOwn(labels, spec.name),
+			);
+			setSpecs(supported);
+			setSelectedTool((current) =>
+				supported.some((spec) => spec.name === current)
+					? current
+					: ((supported[0]?.name as ToolName | undefined) ?? "calculator"),
+			);
 			setFiles(grantedFiles);
 			setSelectedFileId((current) =>
 				grantedFiles.some((f) => f.id === current)
 					? current
 					: (grantedFiles[0]?.id ?? ""),
 			);
+			setLoaded(true);
 		} catch {
-			setError("Couldn’t load local tools and file access.");
+			setLoaded(false);
+			setError("Couldn’t read tools and file permissions.");
+		} finally {
+			setOperation(null);
 		}
 	}, []);
 
@@ -78,268 +133,505 @@ export function ToolsPanel() {
 		void refresh();
 	}, [refresh]);
 
-	async function pickFile() {
-		if (!beginAction()) return;
-		try {
-			const info = await selectToolFile();
-			if (info) {
-				await refresh();
-				setSelectedFileId(info.id);
-				setStatus(`Granted read-only access to ${info.displayName}.`);
-			}
-		} catch {
-			setError("Couldn’t select that file safely.");
-		} finally {
-			finishAction();
-		}
-	}
+	useEffect(() => {
+		if (pending) previewRef.current?.focus();
+		else if (result) resultRef.current?.focus();
+		else if (status || error) reviewRef.current?.focus();
+	}, [pending, result, status, error]);
 
-	async function revoke(id: string) {
-		if (!beginAction()) return;
-		try {
-			await revokeToolFile(id);
-			await refresh();
-			setStatus("Revoked file access.");
-		} catch {
-			setError("Couldn’t revoke file access.");
-		} finally {
-			finishAction();
-		}
-	}
-
-	function buildProposal(): ProposedToolCall {
-		switch (selectedTool) {
-			case "calculator":
-				return { name: "calculator", arguments: { expression } };
-			case "current_datetime":
-				return { name: "current_datetime", arguments: { timezone } };
-			case "read_selected_file":
-				return {
-					name: "read_selected_file",
-					arguments: { path: selectedFileId },
-				};
-		}
-	}
-
-	async function prepareProposal() {
-		if (pending || !beginAction()) return;
+	function clearFeedback() {
+		setError("");
+		setStatus("");
 		setResult(null);
-		const proposal = buildProposal();
+		setFileStatus("");
+		setFileError("");
+	}
+
+	function pressKey(value: string) {
+		clearFeedback();
+		if (value === "clear") {
+			setExpression("");
+			return;
+		}
+		if (value === "back") {
+			setExpression((prev) => prev.trimEnd().slice(0, -1));
+			return;
+		}
+		setExpression((prev) => `${prev}${value}`);
+	}
+
+	async function changeFile(id?: string) {
+		if (busy || pending) return;
+		setOperation("file");
+		clearFeedback();
+		try {
+			if (id) {
+				const revoked = await revokeToolFile(id);
+				setFileStatus(
+					revoked ? "Revoked file access." : "Access was already revoked.",
+				);
+			} else {
+				const info = await selectToolFile();
+				if (!info) return;
+				setSelectedFileId(info.id);
+				setFileStatus(`Granted read-only access to ${info.displayName}.`);
+			}
+			await refresh();
+		} catch {
+			setFileError(
+				id ? "Couldn’t revoke file access." : "Couldn’t select that file.",
+			);
+		} finally {
+			setOperation(null);
+		}
+	}
+
+	const canReview =
+		selectedTool === "calculator"
+			? !!expression.trim()
+			: selectedTool !== "read_selected_file" || !!selectedFileId;
+
+	async function prepareProposal(event: React.FormEvent) {
+		event.preventDefault();
+		if (busy || pending || !canReview) return;
+		setOperation("preview");
+		clearFeedback();
+		const proposal: ProposedToolCall = {
+			name: selectedTool,
+			arguments:
+				selectedTool === "calculator"
+					? { expression }
+					: selectedTool === "current_datetime"
+						? { timezone }
+						: { path: selectedFileId },
+		};
 		try {
 			const preview = await previewToolCall(proposal);
 			setPending({ proposal, preview });
 		} catch {
-			setPending(null);
-			setError(
-				"Tool arguments were rejected. Check the inputs and review again.",
-			);
+			setError("Couldn’t preview this action. Check the inputs and try again.");
 		} finally {
-			finishAction();
+			setOperation(null);
 		}
 	}
 
 	async function decide(approved: boolean) {
-		if (!pending || !beginAction()) return;
-		const current = pending;
-		setPending(null);
+		if (!pending || busy) return;
+		setOperation(approved ? "approve" : "deny");
 		try {
-			const output = await executeToolCall(current.proposal, approved);
+			const output = await executeToolCall(pending.proposal, approved);
 			setResult(output);
-			setStatus(`Ran ${output.toolName} in ${output.elapsedMs} ms.`);
-		} catch {
-			setResult(null);
-			if (approved) setError("Tool execution failed or was denied.");
-			else setStatus("Tool denied.");
+		} catch (reason) {
+			if (!approved || isPermissionDenied(reason)) setStatus("Tool denied.");
+			else setError("Couldn’t run this tool. Check the inputs and try again.");
 		} finally {
-			finishAction();
+			setPending(null);
+			setOperation(null);
 		}
 	}
 
-	return (
-		<section className="tools-panel pref-stack" aria-label="Local tools">
-			<div className="tools-grants pref-group">
-				<div className="pref-copy">
-					<h4 id="settings-file-access-heading" tabIndex={-1}>
-						File access
-					</h4>
-					<p>
-						Select individual files to grant read-only access. You can revoke a
-						grant here.
-					</p>
-				</div>
-				{inventoryReady && files.length === 0 && (
-					<p className="pref-empty">No files have been granted access.</p>
-				)}
-				<button
-					type="button"
-					disabled={working || Boolean(pending)}
-					onClick={pickFile}
-				>
-					Select read-only file
-				</button>
-				{files.length > 0 && (
-					<ul>
-						{files.map((file) => (
-							<li key={file.id}>
-								<span>
-									{file.displayName} ({file.byteLen} bytes)
-								</span>{" "}
-								<button
-									type="button"
-									disabled={working || Boolean(pending)}
-									onClick={() => revoke(file.id)}
-								>
-									Revoke
-								</button>
-							</li>
-						))}
-					</ul>
-				)}
+	const locked = busy || !!pending;
+	const current = specs.find((spec) => spec.name === selectedTool);
+	const reviewedFile =
+		pending?.preview.permissionClass === "selectedFileRead"
+			? files.find((file) => file.id === pending.proposal.arguments.path)
+			: undefined;
+	const primaryValue = result ? formattedValue(result) : null;
+	const permissionsContent = (
+		<div className="tools-permissions-body">
+			<div className="tools-permissions-top">
+				<span className="tools-note">
+					{files.length
+						? "Revoking access leaves the original file untouched."
+						: "Select a file to grant read-only access for this session."}
+				</span>
+				<Button disabled={locked} onClick={() => changeFile()}>
+					Select file…
+				</Button>
 			</div>
-
-			<div className="tools-runner pref-group pref-form">
-				<div className="pref-copy">
-					<h4 id="settings-run-tool-heading" tabIndex={-1}>
-						Run a local tool
-					</h4>
-					<p>
-						Set the inputs, then review the exact action before approving it.
-					</p>
-				</div>
-				<label>
-					Tool{" "}
-					<select
-						disabled={working || Boolean(pending)}
-						value={selectedTool}
-						onChange={(event) =>
-							setSelectedTool(event.target.value as ToolName)
-						}
-					>
-						<option value="calculator">Calculator</option>
-						<option value="current_datetime">Date and time</option>
-						<option value="read_selected_file">Read selected file</option>
-					</select>
-				</label>
-
-				{selectedTool === "calculator" && (
-					<label>
-						Expression{" "}
-						<input
-							type="text"
-							disabled={working || Boolean(pending)}
-							value={expression}
-							onChange={(event) => setExpression(event.target.value)}
-						/>
-					</label>
-				)}
-
-				{selectedTool === "current_datetime" && (
-					<label>
-						Timezone{" "}
-						<select
-							disabled={working || Boolean(pending)}
-							value={timezone}
-							onChange={(event) =>
-								setTimezone(event.target.value as "utc" | "local")
-							}
-						>
-							<option value="utc">UTC</option>
-							<option value="local">Local</option>
-						</select>
-					</label>
-				)}
-
-				{selectedTool === "read_selected_file" && (
-					<label>
-						Selected file{" "}
-						<select
-							disabled={working || Boolean(pending)}
-							value={selectedFileId}
-							onChange={(event) => setSelectedFileId(event.target.value)}
-						>
-							<option value="">Choose a granted file</option>
-							{files.map((file) => (
-								<option key={file.id} value={file.id}>
-									{file.displayName}
-								</option>
-							))}
-						</select>
-					</label>
-				)}
-
-				<button
-					type="button"
-					disabled={
-						working ||
-						Boolean(pending) ||
-						(selectedTool === "calculator" && !expression.trim()) ||
-						(selectedTool === "read_selected_file" && !selectedFileId)
-					}
-					onClick={prepareProposal}
+			{files.length > 0 && (
+				<ul
+					className="tools-file-list"
+					aria-label="Files with read-only access"
 				>
-					Review tool action
-				</button>
-			</div>
-
-			{pending && (
-				<section
-					className="tools-approval pref-result"
-					aria-label="Tool approval"
-				>
-					<h4>Review this action</h4>
-					<p>
-						<strong>{pending.preview.toolName}</strong> (
-						{pending.preview.permissionClass})
-					</p>
-					<p>Scope: {pending.preview.scope}</p>
-					<p>Action: {pending.preview.action}</p>
-					<div className="tools-approval-actions">
-						<button
-							type="button"
-							className="btn-primary"
-							disabled={working}
-							onClick={() => decide(true)}
-						>
-							Approve
-						</button>
-						<button
-							type="button"
-							disabled={working}
-							onClick={() => decide(false)}
-						>
-							Deny
-						</button>
-					</div>
-				</section>
+					{files.map((file) => (
+						<li key={file.id}>
+							<span>
+								<bdi>{file.displayName}</bdi>{" "}
+								<small>({file.byteLen.toLocaleString()} bytes)</small>
+							</span>
+							<Button
+								variant="quiet"
+								disabled={locked}
+								aria-label={`Revoke access to ${file.displayName}`}
+								onClick={() => changeFile(file.id)}
+							>
+								Revoke
+							</Button>
+						</li>
+					))}
+				</ul>
 			)}
-
-			{result && <pre className="tools-result">{result.outputText}</pre>}
-
-			{specs.length > 0 && (
-				<p className="tools-specs">
-					Available: {specs.map((spec) => spec.name).join(", ")} (max{" "}
-					{specs[0]?.maxIterations ?? 3} iterations)
+			{fileStatus && (
+				<p className="tools-note" role="status">
+					{fileStatus}
 				</p>
 			)}
-
-			{working && (
-				<SettingsNotice>Working on the selected action…</SettingsNotice>
+			{fileError && (
+				<p className="tools-error" role="alert">
+					{fileError}
+				</p>
 			)}
-			{status && <SettingsNotice>{status}</SettingsNotice>}
-			{error && (
-				<SettingsNotice
-					kind="error"
-					retry={
-						!inventoryReady && !working
-							? () => {
-									setError("");
-									void refresh();
+		</div>
+	);
+
+	return (
+		<section className="tools-workbench" aria-label="Local tools">
+			{!loaded ? (
+				busy ? (
+					<p className="tools-note" role="status">
+						Reading tools and file permissions…
+					</p>
+				) : (
+					<div>
+						<p className="tools-error" role="alert">
+							{error}
+						</p>
+						<Button onClick={refresh}>Try again</Button>
+					</div>
+				)
+			) : (
+				<>
+					{specs.length > 1 && (
+						<fieldset
+							className="tools-segmented"
+							aria-label="Choose a local tool"
+						>
+							{specs.map((spec) => {
+								const name = spec.name as ToolName;
+								return (
+									<button
+										key={spec.name}
+										type="button"
+										className="tools-tab"
+										aria-pressed={selectedTool === name}
+										disabled={locked}
+										onClick={() => {
+											clearFeedback();
+											setSelectedTool(name);
+										}}
+									>
+										{tabLabels[name]}
+									</button>
+								);
+							})}
+						</fieldset>
+					)}
+
+					{current ? (
+						<div className="tools-instrument">
+							<div className="tools-instrument-head">
+								<h3>{labels[selectedTool]}</h3>
+								<p>{current.description}</p>
+							</div>
+
+							<form
+								className="tools-form"
+								onSubmit={prepareProposal}
+								onChange={clearFeedback}
+							>
+								{selectedTool === "calculator" && (
+									<>
+										<div className="calc-display">
+											<label htmlFor="tool-expression">Expression</label>
+											<input
+												id="tool-expression"
+												type="text"
+												spellCheck={false}
+												disabled={locked}
+												value={expression}
+												onChange={(event) => setExpression(event.target.value)}
+											/>
+											{result && primaryValue && (
+												<div className="calc-display-result">
+													<span className="calc-display-meta" role="status">
+														{result.elapsedMs} ms
+													</span>
+													<output
+														aria-label="Formatted tool output"
+														className="tools-result tools-result-value"
+													>
+														= {primaryValue}
+													</output>
+												</div>
+											)}
+										</div>
+
+										<fieldset className="calc-keypad" aria-label="Keypad">
+											{calcKeys.map((item) => (
+												<button
+													key={item.label}
+													type="button"
+													className={
+														item.kind === "op"
+															? "calc-key is-op"
+															: item.kind === "fn"
+																? "calc-key is-fn"
+																: "calc-key"
+													}
+													aria-label={
+														item.value === "clear"
+															? "Clear"
+															: item.value === "back"
+																? "Backspace"
+																: item.label
+													}
+													disabled={locked}
+													onClick={() => pressKey(item.value)}
+												>
+													{item.label}
+												</button>
+											))}
+										</fieldset>
+									</>
+								)}
+
+								{selectedTool === "current_datetime" && (
+									<div className="tools-field">
+										<label htmlFor="tool-timezone">Time zone</label>
+										<Select
+											id="tool-timezone"
+											disabled={locked}
+											value={timezone}
+											onChange={(event) => setTimezone(event.target.value)}
+										>
+											<option value="utc">UTC</option>
+											<option value="local">Local</option>
+										</Select>
+									</div>
+								)}
+
+								{selectedTool === "read_selected_file" && (
+									<div className="tools-field">
+										<label htmlFor="tool-file">Selected file</label>
+										<Select
+											id="tool-file"
+											disabled={locked || !files.length}
+											value={selectedFileId}
+											onChange={(event) =>
+												setSelectedFileId(event.target.value)
+											}
+										>
+											<option value="">Choose a granted file</option>
+											{files.map((file) => (
+												<option key={file.id} value={file.id}>
+													{file.displayName}
+												</option>
+											))}
+										</Select>
+										{!files.length && (
+											<p className="tools-note">
+												Grant read-only access to a file below first.
+											</p>
+										)}
+									</div>
+								)}
+
+								{!pending && (
+									<div className="tools-actions">
+										{selectedTool === "calculator" && (
+											<fieldset className="tools-presets">
+												<legend className="sr-only">Examples</legend>
+												{calcPresets.map((preset) => (
+													<button
+														key={preset}
+														type="button"
+														className="tools-preset-btn"
+														disabled={locked}
+														onClick={() => {
+															clearFeedback();
+															setExpression(preset);
+														}}
+													>
+														{preset}
+													</button>
+												))}
+											</fieldset>
+										)}
+										<div className="tools-actions-right">
+											<Button
+												ref={reviewRef}
+												variant="primary"
+												type="submit"
+												disabled={locked || !canReview}
+											>
+												{operation === "preview"
+													? "Preparing preview…"
+													: "Review tool action"}
+											</Button>
+										</div>
+									</div>
+								)}
+							</form>
+
+							{error && (
+								<p className="tools-error" role="alert">
+									{error}
+								</p>
+							)}
+							{status && (
+								<p className="tools-note" role="status">
+									{status}
+								</p>
+							)}
+						</div>
+					) : (
+						<p className="tools-note" role="status">
+							No supported tools are available on this device.
+						</p>
+					)}
+
+					{pending && (
+						<fieldset
+							className="tools-approval-card"
+							ref={previewRef}
+							tabIndex={-1}
+							aria-label={reviewedFile?.displayName ?? labels[selectedTool]}
+							aria-describedby="tool-action tool-scope"
+						>
+							<h3>Approve tool action</h3>
+							{reviewedFile && <bdi>{reviewedFile.displayName}</bdi>}
+							<p id="tool-action">
+								<strong>Action:</strong> {pending.preview.action}
+							</p>
+							<p id="tool-scope">
+								<strong>Scope:</strong> {pending.preview.scope}
+							</p>
+							{reviewedFile && (
+								<p className="tools-note">
+									You’ll confirm this read again in a system dialog.
+								</p>
+							)}
+							<div className="tools-actions">
+								{busy && (
+									<span className="tools-note" role="status">
+										{operation === "deny"
+											? "Denying action…"
+											: "Waiting for the tool…"}
+									</span>
+								)}
+								<div className="tools-actions-right">
+									<Button disabled={busy} onClick={() => decide(false)}>
+										Deny
+									</Button>
+									<Button
+										variant="primary"
+										disabled={busy}
+										onClick={() => decide(true)}
+									>
+										Approve
+									</Button>
+								</div>
+							</div>
+						</fieldset>
+					)}
+
+					{result && !(selectedTool === "calculator" && primaryValue) && (
+						<section className="tools-result-card" aria-label="Tool output">
+							<div className="tools-result-head">
+								<h3 ref={resultRef} tabIndex={-1}>
+									Result
+								</h3>
+								<span className="tools-result-elapsed" role="status">
+									Completed in {result.elapsedMs} ms
+								</span>
+							</div>
+							{primaryValue ? (
+								<>
+									<output
+										aria-label="Formatted tool output"
+										className="tools-result tools-result-value"
+									>
+										{primaryValue}
+									</output>
+									<details className="tools-raw-json">
+										<summary>Raw output</summary>
+										<pre>{result.outputText}</pre>
+									</details>
+								</>
+							) : (
+								<pre className="tools-result">{result.outputText}</pre>
+							)}
+							{result.truncated && (
+								<p className="tools-note" role="note">
+									The result exceeded the display limit.
+								</p>
+							)}
+						</section>
+					)}
+
+					{selectedTool === "calculator" && result && primaryValue && (
+						<details className="tools-raw-json">
+							<summary>Raw output</summary>
+							<pre>{result.outputText}</pre>
+						</details>
+					)}
+
+					{selectedTool === "read_selected_file" ? (
+						<SettingsGroup title="Session file permissions">
+							<SettingsRow
+								label={files.length ? "Read-only access" : "No files selected"}
+								description={
+									files.length
+										? "Revoking access leaves the original file untouched."
+										: "Select a file to grant read-only access for this session."
 								}
-							: undefined
-					}
-				>
-					{error}
-				</SettingsNotice>
+							>
+								<Button disabled={locked} onClick={() => changeFile()}>
+									Select file…
+								</Button>
+							</SettingsRow>
+							{files.length > 0 && (
+								<ul
+									className="tools-file-list"
+									aria-label="Files with read-only access"
+								>
+									{files.map((file) => (
+										<li key={file.id}>
+											<span>
+												<bdi>{file.displayName}</bdi>{" "}
+												<small>({file.byteLen.toLocaleString()} bytes)</small>
+											</span>
+											<Button
+												variant="quiet"
+												disabled={locked}
+												aria-label={`Revoke access to ${file.displayName}`}
+												onClick={() => changeFile(file.id)}
+											>
+												Revoke
+											</Button>
+										</li>
+									))}
+								</ul>
+							)}
+						</SettingsGroup>
+					) : (
+						<details
+							className="tools-permissions-details"
+							open={files.length > 0}
+						>
+							<summary>
+								<span>Session file permissions</span>
+								<span className="tools-result-elapsed">
+									{files.length
+										? `${files.length} granted`
+										: "No files selected"}
+								</span>
+							</summary>
+							{permissionsContent}
+						</details>
+					)}
+				</>
 			)}
 		</section>
 	);

@@ -1,0 +1,219 @@
+/**
+ * [INPUT]: WebPanel markup, shared settings controls and Qevu theme tokens.
+ * [OUTPUT]: Responsive request forms, provider disclosure and plain-text source layout.
+ * [POS]: WebPanel.tsx imports these rules inside the SettingsPage detail pane.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.web-panel {
+	container-type: inline-size;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--qv-space-5);
+	max-inline-size: 46rem;
+	margin-inline: auto;
+	overflow-wrap: anywhere;
+}
+
+.web-panel > .qv-group + .qv-group {
+	margin-block-start: 0;
+}
+
+.web-panel .qv-group-body {
+	min-inline-size: 0;
+	padding: var(--qv-space-4);
+	border-radius: var(--qv-group-radius);
+}
+
+.web-panel form {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--qv-space-3);
+}
+
+.web-panel .web-action {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 7rem;
+	gap: var(--qv-space-2);
+}
+
+.web-panel .web-action > :first-child {
+	min-inline-size: 0;
+}
+
+.web-panel .web-action .qv-button {
+	min-block-size: 2.125rem;
+}
+
+.web-panel .web-query {
+	position: relative;
+}
+
+.web-panel .web-query svg {
+	position: absolute;
+	inset-inline-start: 0.65rem;
+	inset-block-start: 50%;
+	transform: translateY(-50%);
+	color: var(--qv-muted);
+	pointer-events: none;
+}
+
+.web-panel .web-action input {
+	box-sizing: border-box;
+	appearance: none;
+	inline-size: 100%;
+	min-block-size: 2.125rem;
+	padding: 0.375rem 0.625rem;
+	border: 1px solid var(--qv-control-border);
+	border-radius: var(--qv-radius);
+	background: var(--qv-raised);
+	color: var(--qv-text);
+	font: inherit;
+}
+
+.web-panel .web-query input {
+	padding-inline-start: 2rem;
+}
+
+.web-panel input::placeholder {
+	color: var(--qv-muted);
+	opacity: 1;
+}
+
+.web-panel input:enabled:hover {
+	border-color: var(--qv-muted);
+}
+
+.web-panel :is(input:focus, summary:focus-visible) {
+	outline: 2px solid var(--qv-focus);
+	outline-offset: 2px;
+}
+
+.web-panel .web-provider {
+	border-block-start: 1px solid var(--qv-border);
+	padding-block-start: var(--qv-space-2);
+	margin-block-end: calc(-1 * var(--qv-space-1));
+}
+
+.web-panel summary {
+	display: flex;
+	align-items: center;
+	gap: var(--qv-space-2);
+	min-block-size: var(--qv-control-height);
+	border-radius: var(--qv-radius);
+	cursor: pointer;
+	list-style: none;
+	font-size: 0.8125rem;
+	font-weight: 500;
+}
+
+.web-panel summary::-webkit-details-marker {
+	display: none;
+}
+
+.web-panel summary::before {
+	content: "";
+	flex: none;
+	inline-size: 0.375rem;
+	block-size: 0.375rem;
+	margin-inline: 0.2rem;
+	border-block-start: 1.5px solid currentColor;
+	border-inline-end: 1.5px solid currentColor;
+	transform: rotate(45deg);
+	color: var(--qv-muted);
+}
+
+.web-panel details[open] summary::before {
+	transform: rotate(135deg);
+}
+
+.web-panel summary bdi {
+	margin-inline-start: auto;
+	max-inline-size: 60%;
+	text-align: end;
+	color: var(--qv-muted);
+	font-weight: 400;
+}
+
+.web-panel summary:hover {
+	background: var(--qv-hover);
+}
+
+.web-panel summary:active {
+	background: var(--qv-pressed);
+}
+
+.web-panel .web-provider .qv-row {
+	padding-block: var(--qv-space-2) var(--qv-space-1);
+}
+
+.web-panel .web-provider .qv-row-controls:has(input) {
+	flex: 2 1 17rem;
+}
+
+.web-panel form p {
+	margin: 0;
+	color: var(--qv-muted);
+	font-size: 0.8125rem;
+}
+
+.web-panel .qv-group-body .qv-settings-source {
+	padding-block: var(--qv-space-4);
+	user-select: text;
+}
+
+.web-panel .qv-settings-source:first-child {
+	padding-block-start: 0;
+}
+
+.web-panel .qv-settings-source:last-child {
+	padding-block-end: 0;
+}
+
+.web-panel .web-source-meta,
+.web-panel .web-source-url,
+.web-panel [role="note"] {
+	color: var(--qv-muted);
+	font-size: 0.8125rem;
+}
+
+.web-panel .web-source-meta {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: var(--qv-space-1) var(--qv-space-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.web-panel .web-source-meta bdi {
+	font-weight: 600;
+}
+
+.web-panel .qv-settings-source h4 {
+	font-size: 1rem;
+	font-weight: 600;
+	line-height: 1.35;
+	letter-spacing: -0.01em;
+}
+
+.web-panel .web-excerpt {
+	white-space: pre-wrap;
+	line-height: 1.6;
+}
+
+.web-panel .web-source-url bdi {
+	user-select: all;
+	overflow-wrap: anywhere;
+}
+
+@container (max-width: 25rem) {
+	.web-panel .web-action {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (pointer: coarse) {
+	.web-panel :is(.web-action input, .web-action .qv-button, summary),
+	.web-panel .web-provider .qv-row-controls input[type="url"] {
+		min-block-size: 44px;
+	}
+}

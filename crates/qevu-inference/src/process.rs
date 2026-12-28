@@ -1,8 +1,9 @@
-//! [INPUT]: Trusted native bundle, verified GGUF path and a qualified backend.
+//! [INPUT]: Trusted native bundle, leased GGUF files, selected context and backend.
 //! [OUTPUT]: Reapable child and its OS-assigned IPv4 loopback port.
 //! [POS]: The sole process launcher. Diagnostics never cross the crate boundary.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
+use crate::resources::Files;
 use crate::{Backend, Error, Resources};
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
@@ -139,6 +140,7 @@ type BoundPort = oneshot::Receiver<Result<u16, Error>>;
 
 pub(crate) fn build_command(
     resources: &Resources,
+    files: &Files,
     backend: Backend,
     key: &str,
     alias: &str,
@@ -149,7 +151,7 @@ pub(crate) fn build_command(
         .env_clear()
         .env("LLAMA_API_KEY", key)
         .arg("--model")
-        .arg(&resources.model)
+        .arg(&files.model)
         .args([
             "--alias",
             alias,
@@ -164,23 +166,22 @@ pub(crate) fn build_command(
             "--no-agent",
             "--no-ui-mcp-proxy",
         ]);
-    if let Some(projector) = &resources.projector {
+    if let Some(projector) = &files.projector {
         command.arg("--mmproj").arg(projector);
     } else {
         command.arg("--no-mmproj");
+    }
+    if resources.chat.gemma {
+        command.args(["--reasoning", "off", "--reasoning-format", "deepseek"]);
     }
     command
         .args([
             "--parallel",
             "1",
             "--ctx-size",
-            "4096",
+            &resources.chat.context.to_string(),
             "--no-context-shift",
             "--jinja",
-            "--reasoning",
-            "off",
-            "--reasoning-format",
-            "deepseek",
             "--cache-ram",
             "0",
             "--fit",
@@ -225,11 +226,12 @@ pub(crate) fn build_command(
 
 pub(crate) fn launch(
     resources: &Resources,
+    files: &Files,
     backend: Backend,
     key: &str,
     alias: &str,
 ) -> Result<(Arc<Process>, BoundPort), Error> {
-    let mut command = build_command(resources, backend, key, alias)?;
+    let mut command = build_command(resources, files, backend, key, alias)?;
     let mut child = command.spawn().map_err(|_| Error::Process)?;
     let pipe = child.stderr.take().expect("configured stderr pipe");
     let process = Arc::new(Process {
@@ -298,13 +300,11 @@ pub(crate) mod tests {
     #[test]
     fn command_clears_secrets_omits_key_from_argv_and_forces_offline_loopback() {
         use std::ffi::OsStr;
-        let resources = Resources {
-            server: std::path::PathBuf::from("/tmp/qevu-rt/llama-server"),
-            model: std::path::PathBuf::from("/tmp/qevu-rt/model.gguf"),
-            projector: None,
-        };
+        let resources = Resources::fixture();
+        let files = resources.acquire().unwrap();
         let canary_key = "CANARY_BEARER_KEY_9911";
-        let cmd = build_command(&resources, Backend::Cpu, canary_key, "qevu-alias").unwrap();
+        let cmd =
+            build_command(&resources, &files, Backend::Cpu, canary_key, "qevu-alias").unwrap();
         let args: Vec<&str> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
         assert!(!args.iter().any(|a| a.contains(canary_key)));
         assert!(args.windows(2).any(|w| w == ["--host", "127.0.0.1"]));

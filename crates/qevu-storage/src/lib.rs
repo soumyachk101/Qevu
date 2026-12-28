@@ -1,5 +1,5 @@
 //! [INPUT]: The native caller supplies a private app-data file or selects temporary storage.
-//! [OUTPUT]: Store provides history, approved facts and source-backed summaries.
+//! [OUTPUT]: Store provides history, desktop preferences, model selection, approved facts and summaries.
 //! [POS]: Connection setup, migration and recovery precede access to history or runs.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -8,6 +8,7 @@ mod branches;
 mod export;
 mod history;
 mod memory;
+mod preferences;
 mod runs;
 mod types;
 

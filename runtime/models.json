@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "model_id": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "publisher": "Qwen",
+      "model_name": "Qwen2.5 1.5B Instruct",
+      "upstream_repository": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "immutable_revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+      "model_card": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/README.md",
+      "license_id": "Apache-2.0",
+      "license_url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/LICENSE",
+      "quantization": "Q4_K_M",
+      "files": [
+        {
+          "role": "text",
+          "name": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+          "bytes": 1117320736,
+          "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+        }
+      ],
+      "architecture": "qwen2",
+      "tokenizer": {
+        "model": "gpt2",
+        "pre": "qwen2",
+        "bos_token_id": 151643,
+        "eos_token_id": 151645,
+        "add_bos_token": false
+      },
+      "candidate_capabilities": {
+        "inputs": ["text"],
+        "output": "text",
+        "max_context_tokens": 32768,
+        "max_generation_tokens": 8192,
+        "template_source": "tokenizer.chat_template in the pinned text GGUF",
+        "template_sha256": "d5495a1e5db0611132a97e46a65dbb64a642a499421228b9c8b93229097fa9a4",
+        "supports_system_role": true
+      },
+      "qualification_status": "unqualified"
+    },
+    {
+      "model_id": "microsoft/Phi-3-mini-4k-instruct-gguf",
+      "publisher": "Microsoft",
+      "model_name": "Phi-3 Mini 4K Instruct",
+      "upstream_repository": "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf",
+      "immutable_revision": "a64113399c2f6b8ad3e11c394733a2ddadaa7f33",
+      "model_card": "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/a64113399c2f6b8ad3e11c394733a2ddadaa7f33/README.md",
+      "license_id": "MIT",
+      "license_url": "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/a64113399c2f6b8ad3e11c394733a2ddadaa7f33/LICENSE",
+      "notice_url": "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/blob/a64113399c2f6b8ad3e11c394733a2ddadaa7f33/NOTICE.md",
+      "quantization": "Q4_K_M",
+      "files": [
+        {
+          "role": "text",
+          "name": "Phi-3-mini-4k-instruct-q4.gguf",
+          "bytes": 2393231072,
+          "sha256": "8a83c7fb9049a9b2e92266fa7ad04933bb53aa1e85136b7b30f1b8000ff2edef",
+          "url": "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/a64113399c2f6b8ad3e11c394733a2ddadaa7f33/Phi-3-mini-4k-instruct-q4.gguf"
+        }
+      ],
+      "architecture": "phi3",
+      "tokenizer": {
+        "model": "llama",
+        "pre": "default",
+        "bos_token_id": 1,
+        "eos_token_id": 32000,
+        "add_bos_token": true
+      },
+      "candidate_capabilities": {
+        "inputs": ["text"],
+        "output": "text",
+        "max_context_tokens": 4096,
+        "template_source": "tokenizer.chat_template in the pinned text GGUF",
+        "template_sha256": "268b6082ceb7176dc6ed80557a2f7837f9f0339592fbee677d405a553af15f88",
+        "supports_system_role": false
+      },
+      "qualification_status": "unqualified"
+    }
+  ]
+}

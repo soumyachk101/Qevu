@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Tauri invokes scoped chat commands and delivers native run events.
- * [OUTPUT]: Conversation creation, listing, history pages, streaming sends and stop.
+ * [OUTPUT]: Conversation creation, activity timestamps, history pages, streaming sends and stop.
  * [POS]: Chat's only transport. Each send owns a separate native channel.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export interface Conversation {
 	id: string;
 	title: string;
+	updatedAt?: number;
 }
 
 type Outcome = "completed" | "cancelled" | "failed";

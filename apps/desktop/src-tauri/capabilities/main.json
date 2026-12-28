@@ -1,10 +1,11 @@
 {
   "identifier": "main-window",
-  "description": "Read app metadata and control the private inference runtime.",
+  "description": "Read app metadata, drag the main window and control local settings, models and inference.",
   "windows": [
     "main"
   ],
   "permissions": [
+    "core:window:allow-start-dragging",
     "allow-app-info",
     "allow-app-update-check",
     "allow-app-update-install",
@@ -31,6 +32,13 @@
     "allow-memory-edit",
     "allow-memory-delete",
     "allow-memory-clear",
+    "allow-preferences-get",
+    "allow-preferences-set",
+    "allow-model-catalog",
+    "allow-model-installed",
+    "allow-model-retry",
+    "allow-model-select",
+    "allow-model-active",
     "allow-model-list",
     "allow-model-download",
     "allow-model-import",

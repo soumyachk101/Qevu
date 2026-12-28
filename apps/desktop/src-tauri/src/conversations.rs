@@ -1,5 +1,5 @@
 //! [INPUT]: The app-owned durable Store, a separate in-memory Store and typed chat requests.
-//! [OUTPUT]: Conversation commands and synchronous run persistence for the streaming host.
+//! [OUTPUT]: Dated conversation rows, history and synchronous run persistence for the streaming host.
 //! [POS]: Selects the storage mode before accessing any conversation or run.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -44,9 +44,11 @@ impl Conversations {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ConversationRow {
     id: String,
     title: String,
+    updated_at: i64,
 }
 
 #[derive(Serialize)]
@@ -84,6 +86,7 @@ pub(crate) fn chat_list(
         .map(|c| ConversationRow {
             id: c.id.to_string(),
             title: c.title,
+            updated_at: c.updated_at,
         })
         .collect())
 }
