@@ -17,6 +17,7 @@ import {
 	memoryEnabled,
 	setMemoryEnabled,
 } from "./lib/ipc/memory";
+import { Button } from "./ui/primitives";
 import "./personal-memory.css";
 
 interface Props {
@@ -198,9 +199,7 @@ function MemoryControls({ conversationId, messages }: Props) {
 				Enable personal memory
 			</label>
 			{enabled === null && !busy && (
-				<button type="button" onClick={initialize}>
-					Retry memory setting
-				</button>
+				<Button onClick={initialize}>Retry memory setting</Button>
 			)}
 			{enabled === false && (
 				<p className="memory-disabled-note">
@@ -261,17 +260,21 @@ function MemoryControls({ conversationId, messages }: Props) {
 									}
 								/>
 							</label>
-							<div className="chat-actions">
-								<button type="submit" disabled={busy || !draft.text.trim()}>
+							<div className="memory-actions">
+								<Button
+									variant="primary"
+									type="submit"
+									disabled={busy || !draft.text.trim()}
+								>
 									Save fact
-								</button>
-								<button
-									type="button"
+								</Button>
+								<Button
+									variant="default"
 									disabled={busy}
 									onClick={() => setDraft(null)}
 								>
 									Cancel
-								</button>
+								</Button>
 							</div>
 						</form>
 					)}
@@ -299,10 +302,10 @@ function MemoryControls({ conversationId, messages }: Props) {
 											)}
 											{updated && <small> · Updated {updated}</small>}
 										</div>
-										<div className="chat-actions">
+										<div className="memory-actions">
 											{enabled && (
-												<button
-													type="button"
+												<Button
+													variant="quiet"
 													disabled={busy}
 													onClick={() => {
 														setDraft({
@@ -314,15 +317,15 @@ function MemoryControls({ conversationId, messages }: Props) {
 													}}
 												>
 													Edit
-												</button>
+												</Button>
 											)}
-											<button
-												type="button"
+											<Button
+												variant="quiet"
 												disabled={busy}
 												onClick={() => remove(fact)}
 											>
 												Delete
-											</button>
+											</Button>
 										</div>
 									</li>
 								);
@@ -331,20 +334,23 @@ function MemoryControls({ conversationId, messages }: Props) {
 						<div className="memory-clear-confirm">
 							{confirmClear ? (
 								<>
-									<button type="button" disabled={busy} onClick={clearAll}>
+									<Button
+										variant="destructive"
+										disabled={busy}
+										onClick={clearAll}
+									>
 										Confirm clear all
-									</button>
-									<button
-										type="button"
+									</Button>
+									<Button
 										disabled={busy}
 										onClick={() => setConfirmClear(false)}
 									>
 										Cancel clear
-									</button>
+									</Button>
 								</>
 							) : (
-								<button
-									type="button"
+								<Button
+									variant="quiet"
 									disabled={busy}
 									onClick={() => {
 										setConfirmClear(true);
@@ -352,7 +358,7 @@ function MemoryControls({ conversationId, messages }: Props) {
 									}}
 								>
 									Clear all facts
-								</button>
+								</Button>
 							)}
 						</div>
 					</>
@@ -360,9 +366,9 @@ function MemoryControls({ conversationId, messages }: Props) {
 					enabled && <p>No saved facts in this conversation.</p>
 				))}
 			{(page?.next != null || (!page && !busy)) && (
-				<button type="button" disabled={busy} onClick={loadMore}>
+				<Button disabled={busy} onClick={loadMore}>
 					{page ? "Load more facts" : "Reload saved facts"}
-				</button>
+				</Button>
 			)}
 			{error && <p role="alert">{error}</p>}
 			<p role="status">{busy ? "Updating personal memory…" : notice}</p>

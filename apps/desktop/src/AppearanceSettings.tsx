@@ -1,15 +1,15 @@
 /**
- * [INPUT]: Reads a versioned local preference and accepts native radio selections.
- * [OUTPUT]: AppearanceSettings applies the selected theme to the document root.
- * [POS]: The desktop shell mounts this control once to restore appearance at startup.
+ * [INPUT]: Preferences supplies the committed appearance and change callback. Standalone callers use the original browser preference.
+ * [OUTPUT]: AppearanceSettings binds native radio inputs to the shared root theme.
+ * [POS]: SettingsPage keeps this control mounted so the theme also applies in Chat.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useId, useLayoutEffect, useState } from "react";
 import "./appearance.css";
 
 const storageKey = "qevu.appearance.v1";
-const choices = ["System", "Light", "Dark"] as const;
-type Appearance = Lowercase<(typeof choices)[number]>;
+const choices = ["system", "light", "dark"] as const;
+export type Appearance = (typeof choices)[number];
 
 function restoreAppearance(): Appearance {
 	try {
@@ -20,46 +20,80 @@ function restoreAppearance(): Appearance {
 	}
 }
 
-export function AppearanceSettings() {
-	const [appearance, setAppearance] = useState(restoreAppearance);
+type AppearanceProps = {
+	value: Appearance;
+	onChange: (value: Appearance) => void;
+	disabled?: boolean;
+};
+
+function AppearancePicker({ value, onChange, disabled }: AppearanceProps) {
 	const group = useId();
 
 	useLayoutEffect(() => {
 		const root = document.documentElement;
-		if (appearance === "system") {
+		if (value === "system") {
 			delete root.dataset.theme;
 		} else {
-			root.dataset.theme = appearance;
+			root.dataset.theme = value;
 		}
-	}, [appearance]);
+	}, [value]);
+
+	return (
+		<fieldset className="appearance-settings" disabled={disabled}>
+			<legend className="sr-only">Appearance</legend>
+			{choices.map((choice) => (
+				<label key={choice}>
+					<input
+						type="radio"
+						name={group}
+						value={choice}
+						checked={value === choice}
+						onChange={() => onChange(choice)}
+					/>
+					<span
+						className="appearance-preview"
+						data-mode={choice}
+						aria-hidden="true"
+					/>
+					{choice[0].toUpperCase() + choice.slice(1)}
+				</label>
+			))}
+		</fieldset>
+	);
+}
+
+function StandaloneAppearance() {
+	const [appearance, setAppearance] = useState(restoreAppearance);
+	const [failed, setFailed] = useState(false);
 
 	function select(value: Appearance) {
 		setAppearance(value);
 		try {
 			window.localStorage.setItem(storageKey, value);
+			setFailed(false);
 		} catch {
-			// The selection still applies for this session when storage is blocked.
+			setFailed(true);
 		}
 	}
 
 	return (
-		<fieldset className="appearance-settings">
-			<legend>Appearance</legend>
-			{choices.map((label) => {
-				const value = label.toLowerCase() as Appearance;
-				return (
-					<label key={value}>
-						<input
-							type="radio"
-							name={group}
-							value={value}
-							checked={appearance === value}
-							onChange={() => select(value)}
-						/>
-						{label}
-					</label>
-				);
-			})}
-		</fieldset>
+		<>
+			<AppearancePicker value={appearance} onChange={select} />
+			{failed && (
+				<p role="alert">
+					Couldn’t save this appearance. It applies until you quit.
+				</p>
+			)}
+		</>
+	);
+}
+
+export function AppearanceSettings(
+	props: AppearanceProps | { value?: undefined },
+) {
+	return props.value === undefined ? (
+		<StandaloneAppearance />
+	) : (
+		<AppearancePicker {...props} />
 	);
 }

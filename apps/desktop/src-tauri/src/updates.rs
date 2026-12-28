@@ -1,4 +1,4 @@
-//! [INPUT]: Consented update checks/installs and safe restart triggers from the main Settings view.
+//! [INPUT]: Durable launch preference, consented checks and installs, and restart triggers from Settings.
 //! [OUTPUT]: Verified GitHub release discovery, SHA-256 installer download/macOS app bundle replacement, and clean runtime shutdown before restart.
 //! [POS]: Host owns update verification, TLS policy, bundle replacement, and restart; never installs unverified binaries.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -92,7 +92,17 @@ pub(crate) async fn app_update_check(
     app: AppHandle,
     silent: Option<bool>,
 ) -> Result<UpdateCheckResult, String> {
-    if !silent.unwrap_or(false) {
+    if silent.unwrap_or(false) {
+        let preferences = app
+            .state::<crate::conversations::Conversations>()
+            .store(false)
+            .and_then(|store| store.desktop_preferences())
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        if !preferences.auto_check_updates {
+            return Err("Automatic update checks are disabled.".into());
+        }
+    } else {
         let allowed = AsyncMessageDialog::new()
             .set_parent(&window)
             .set_title("Check for Qevu updates?")

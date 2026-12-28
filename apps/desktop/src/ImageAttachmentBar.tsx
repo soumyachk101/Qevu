@@ -12,8 +12,9 @@ function CanvasPreview({ image }: { image: StagedImageInfo }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 
 	useEffect(() => {
+		if (typeof ImageData === "undefined") return;
 		const ctx = canvas.current?.getContext("2d");
-		if (!ctx || typeof ImageData === "undefined") return;
+		if (!ctx) return;
 		const pixels = new Uint8ClampedArray(image.previewRgba);
 		if (pixels.length !== image.previewWidth * image.previewHeight * 4) return;
 		ctx.putImageData(

@@ -1,0 +1,581 @@
+/**
+ * [INPUT]: SettingsPage supplies the active section and compact pane. The shared shell defines control and color tokens.
+ * [OUTPUT]: Responsive settings panes and shared capability page, section, action, result and note styles.
+ * [POS]: Settings scopes capability spacing and control alignment to its detail pane. The model library owns its slot.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.qv-settings.settings-view {
+	display: grid;
+	grid-template-columns: var(--qv-sidebar-width) minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
+	min-block-size: 0;
+	color: var(--qv-text);
+	background: var(--qv-bg);
+}
+
+.qv-settings.is-hidden,
+.qv-settings [hidden] {
+	display: none;
+}
+
+.qv-settings-index,
+.qv-settings-detail {
+	min-inline-size: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding-block: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+.qv-settings-index {
+	background: var(--qv-sidebar);
+	border-inline-end: 1px solid var(--qv-border);
+	padding-inline: var(--qv-space-3);
+}
+
+.qv-settings .qv-settings-title {
+	margin: 0 0 var(--qv-space-4);
+	font-size: 1.45rem;
+	font-weight: 650;
+	line-height: 1.2;
+	letter-spacing: -0.025em;
+}
+
+.qv-settings .qv-settings-index h2 {
+	margin: 0 0 var(--qv-space-4);
+	font-size: 1.15rem;
+	font-weight: 650;
+	line-height: 1.25;
+	letter-spacing: -0.02em;
+}
+
+.qv-settings-index h2,
+.qv-settings-group h3 {
+	padding-inline: var(--qv-space-2);
+}
+
+.qv-settings-group {
+	display: grid;
+	gap: 2px;
+}
+
+.qv-settings-group + .qv-settings-group {
+	margin-block-start: 1.25rem;
+}
+
+.qv-settings-group h3 {
+	margin: 0 0 var(--qv-space-1);
+	color: var(--qv-muted);
+	font-size: 0.75rem;
+	font-weight: 600;
+}
+
+.qv-settings .settings-nav-item {
+	justify-content: flex-start;
+	gap: 0.6rem;
+	inline-size: 100%;
+	min-block-size: 2.2rem;
+	padding: 0.35rem 0.65rem;
+	border-radius: 0.5rem;
+	color: var(--qv-muted);
+	font-size: 0.84375rem;
+	font-weight: 500;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+
+.qv-settings .settings-nav-item:hover:enabled {
+	background: var(--qv-hover);
+	color: var(--qv-text);
+}
+
+.settings-nav-item svg {
+	flex: none;
+	color: currentColor;
+	inline-size: 16px;
+	block-size: 16px;
+	opacity: 0.82;
+}
+
+.qv-settings .settings-nav-item[aria-current="page"] svg {
+	opacity: 1;
+}
+
+.qv-about {
+	display: flex;
+	gap: var(--qv-space-4);
+	align-items: center;
+	padding: var(--qv-space-4);
+	margin-block-end: var(--qv-space-5);
+	background: var(--qv-surface);
+	border: 1px solid var(--qv-border);
+	border-radius: var(--qv-group-radius);
+}
+.qv-about img {
+	border-radius: 0.9rem;
+	flex: none;
+}
+.qv-about strong {
+	font-size: 1.375rem;
+	font-weight: 650;
+	letter-spacing: -0.03em;
+}
+.qv-about p {
+	margin-block: 0.15rem 0;
+}
+
+.settings-nav-item small {
+	margin-inline-start: auto;
+	padding: 0.08rem 0.4rem;
+	border-radius: 0.35rem;
+	background: var(--qv-selection);
+	color: var(--qv-accent);
+	font-size: 0.72rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.qv-settings .settings-nav-item[aria-current="page"] {
+	background: var(--qv-selection);
+	color: var(--qv-accent);
+	font-weight: 600;
+}
+
+.qv-settings-detail {
+	padding-inline: clamp(1.25rem, 4vw, 3.5rem);
+}
+
+.qv-settings .settings-panel {
+	max-inline-size: 46rem;
+	margin-inline: auto;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.qv-settings .settings-panel[data-section="models"] {
+	max-inline-size: 54rem;
+}
+
+.settings-panel > .qv-group:not(:first-child) {
+	margin-block-start: var(--qv-space-5);
+}
+
+.qv-settings .qv-settings-up {
+	display: none;
+}
+
+.qv-settings .qv-settings-title:focus {
+	outline: none;
+}
+
+.qv-settings .qv-group > h3,
+.qv-settings-body :is(h2, h3) {
+	margin: 0;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	color: var(--qv-muted);
+}
+
+.qv-settings .qv-description,
+.qv-settings-source small,
+.qv-settings .updates-asset-meta {
+	font-size: 0.8125rem;
+	line-height: 1.45;
+	color: var(--qv-muted);
+}
+
+.qv-settings .qv-group-body {
+	padding-inline: var(--qv-space-4);
+}
+
+.qv-settings .qv-row {
+	gap: var(--qv-space-2) var(--qv-space-4);
+	min-block-size: 3.5rem;
+	box-sizing: border-box;
+}
+
+.qv-settings .qv-row-copy > .qv-description {
+	margin-block-start: 0.15rem;
+}
+
+.qv-settings .qv-row-controls {
+	justify-content: flex-end;
+	max-inline-size: 100%;
+	font-variant-numeric: tabular-nums;
+}
+
+.qv-settings
+	.qv-row-controls:has(
+		input:not([type="checkbox"], [type="radio"]),
+		textarea,
+		select
+	) {
+	flex: 0 1 19rem;
+}
+
+.qv-settings
+	.qv-row-controls
+	:is(select, textarea, input:not([type="checkbox"], [type="radio"])),
+.qv-settings .projects-form input {
+	box-sizing: border-box;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	inline-size: 100%;
+	min-block-size: var(--qv-control-height);
+	padding: 0.3rem 0.55rem;
+	border: 1px solid var(--qv-control-border);
+	border-radius: var(--qv-radius);
+	background: var(--qv-raised);
+	color: var(--qv-text);
+	font: inherit;
+}
+
+.qv-settings .qv-row-controls textarea {
+	resize: vertical;
+}
+
+.qv-settings label:has(input:enabled),
+.qv-settings label[for],
+.qv-settings .qv-switch:enabled {
+	cursor: pointer;
+}
+
+.qv-settings :is(input, textarea):disabled:not(.qv-switch) {
+	cursor: not-allowed;
+	opacity: var(--qv-disabled-opacity);
+}
+
+.qv-settings-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--qv-space-2);
+	border-block-start: 1px solid var(--qv-border);
+	padding-block: var(--qv-space-3);
+}
+
+.qv-settings-actions p {
+	flex-basis: 100%;
+	margin: 0;
+}
+
+.qv-settings [role="alert"] {
+	color: var(--qv-danger);
+}
+
+.qv-settings :is(.qv-settings-source, .updates-release-card) {
+	margin-block-start: var(--qv-space-4);
+	padding-block: var(--qv-space-3);
+}
+
+.qv-settings :where(.qv-settings-source) + .qv-settings-source {
+	margin-block-start: 0;
+	border-block-start: 1px solid var(--qv-border);
+}
+
+.qv-settings .qv-settings-source {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--qv-space-2);
+	margin-block-start: 0;
+}
+
+.qv-settings :is(.qv-settings-source, .updates-panel) :is(h3, h4, p) {
+	margin-block: 0;
+}
+
+.qv-settings :is(.qv-settings-source pre, .updates-notes) {
+	max-block-size: 22rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	overflow: auto;
+}
+
+.qv-settings .updates-panel {
+	gap: var(--qv-space-3);
+}
+
+.qv-settings .updates-release-card {
+	margin-block: 0;
+	padding: var(--qv-space-4);
+	background: var(--qv-surface);
+	border: 1px solid var(--qv-border);
+	border-radius: var(--qv-group-radius);
+}
+
+.qv-settings .updates-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.15rem 0.55rem;
+	border-radius: 0.375rem;
+	margin-block-end: 0.35rem;
+	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.qv-settings .qv-settings-body .projects {
+	margin: 0;
+	gap: var(--qv-space-3);
+}
+
+.qv-settings .projects-form {
+	padding: var(--qv-space-3);
+	background: var(--qv-surface);
+	border-radius: var(--qv-group-radius);
+	border: 1px solid var(--qv-border);
+}
+
+.qv-settings .projects-form input {
+	flex: 1 1 12rem;
+}
+
+.qv-settings .projects-list {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0;
+	border-radius: var(--qv-group-radius);
+	border: 1px solid var(--qv-border);
+	background: var(--qv-surface);
+	padding-inline: var(--qv-space-3);
+}
+
+.qv-settings .projects-list li {
+	flex-wrap: wrap;
+	padding-block: var(--qv-space-2);
+}
+
+.qv-settings .projects-list li + li {
+	border-block-start: 1px solid var(--qv-border);
+}
+
+.qv-settings .projects-list button[aria-pressed] {
+	flex: 1 1 10rem;
+	min-inline-size: 0;
+	text-align: start;
+	border-color: transparent;
+	overflow-wrap: anywhere;
+}
+
+.qv-settings .projects-list button[aria-pressed="false"] {
+	background: transparent;
+}
+
+.qv-settings .projects-list button[aria-label^="Delete"] {
+	color: var(--qv-danger);
+}
+
+.qv-capability-page {
+	container: capability / inline-size;
+}
+
+.qv-capability-page > .qv-settings-title {
+	margin-block-end: var(--qv-space-1);
+	font-size: 1.5rem;
+	font-weight: 650;
+}
+
+.qv-capability-purpose {
+	margin: 0 0 var(--qv-space-5);
+	color: var(--qv-muted);
+}
+
+.qv-capability-page > section,
+.qv-capability-section {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--qv-space-5);
+	min-inline-size: 0;
+}
+
+.qv-capability-page .qv-group + .qv-group,
+.qv-capability-page section p {
+	margin-block: 0;
+}
+
+.qv-settings .qv-capability-page .qv-group > h3 {
+	font-size: 0.875rem;
+	line-height: 1.35;
+}
+
+.qv-capability-page .qv-group-body {
+	min-inline-size: 0;
+	padding: var(--qv-space-4);
+	border: 1px solid var(--qv-border);
+	border-radius: var(--qv-group-radius);
+	background: var(--qv-surface);
+}
+
+.qv-capability-page .qv-row {
+	min-block-size: 0;
+}
+
+.qv-capability-page .qv-row:first-child {
+	padding-block-start: 0;
+}
+
+.qv-capability-page .qv-row:last-child {
+	padding-block-end: 0;
+}
+
+.qv-capability-page .qv-row-copy {
+	min-inline-size: 0;
+	flex-basis: 11rem;
+}
+
+.qv-capability-actions,
+.qv-capability-page .qv-settings-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--qv-space-2);
+	border-block-start: 1px solid var(--qv-border);
+	padding-block: var(--qv-space-3) 0;
+}
+
+.qv-capability-note {
+	margin: 0;
+	font-size: 0.8125rem;
+	line-height: 1.45;
+	color: var(--qv-muted);
+	overflow-wrap: anywhere;
+}
+
+.qv-capability-result {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	margin: 0;
+	padding: var(--qv-space-3);
+	border: 1px solid var(--qv-border);
+	border-radius: var(--qv-radius);
+	background: var(--qv-bg);
+	color: var(--qv-text);
+	overflow-wrap: anywhere;
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+pre.qv-capability-result,
+.qv-capability-result pre {
+	max-block-size: 22rem;
+	overflow: auto;
+	white-space: pre-wrap;
+	tab-size: 4;
+}
+
+.qv-capability-page :is(pre, code, #tool-expression) {
+	font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	font-size: 0.8125rem;
+	line-height: 1.5;
+}
+
+.qv-tool-files {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.qv-tool-files li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--qv-space-3);
+	border-block-start: 1px solid var(--qv-border);
+	padding-block-start: var(--qv-space-3);
+}
+
+.qv-tool-files li + li {
+	margin-block-start: var(--qv-space-3);
+}
+
+.qv-tool-files .qv-button {
+	flex: none;
+}
+
+.qv-tool-files small {
+	color: var(--qv-muted);
+	font-variant-numeric: tabular-nums;
+	font-size: 0.8125rem;
+}
+
+.qv-tool-preview,
+.qv-tool-output {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--qv-space-2);
+}
+
+.qv-tool-preview .qv-capability-actions {
+	margin-block-start: var(--qv-space-1);
+}
+
+.tools-panel .qv-group-body > :is([role="status"], [role="alert"]) {
+	margin-block-start: var(--qv-space-3);
+}
+
+@container capability (max-width: 33rem) {
+	.qv-capability-page
+		.qv-row:has(input:not(.qv-switch), textarea, select)
+		.qv-row-controls {
+		flex-basis: 100%;
+		justify-content: flex-start;
+	}
+}
+
+@media (max-width: 46rem) {
+	.qv-settings.settings-view {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.qv-settings-index {
+		border-inline-end: 0;
+	}
+
+	.qv-settings[data-pane="detail"] .qv-settings-index,
+	.qv-settings[data-pane="index"] .qv-settings-detail {
+		display: none;
+	}
+
+	.qv-settings .qv-settings-up {
+		display: inline-flex;
+		margin-block-end: var(--qv-space-3);
+		padding-inline-start: 0;
+	}
+
+	.qv-settings .qv-settings-up span {
+		font-size: 1.3rem;
+		line-height: 1;
+	}
+
+	.qv-settings .settings-nav-item {
+		min-block-size: 44px;
+	}
+}
+
+@media (max-width: 34rem) {
+	.qv-settings-detail {
+		padding-inline: var(--qv-space-3);
+	}
+
+	.qv-settings :where(.qv-row:not(:has(.qv-switch))) .qv-row-controls {
+		flex-basis: 100%;
+		justify-content: flex-start;
+	}
+
+	.qv-settings .qv-row:has(.qv-switch) .qv-row-copy {
+		flex-basis: 10rem;
+	}
+
+	.qv-settings .qv-row-controls:has(.qv-switch) {
+		flex-shrink: 1;
+	}
+
+	.qv-settings .projects-form input {
+		flex-basis: 100%;
+	}
+}
+
+@media (pointer: coarse) {
+	.qv-settings :is(.qv-button, .qv-select, .projects button) {
+		min-block-size: 44px;
+	}
+}

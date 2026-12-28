@@ -80,7 +80,7 @@ it("selects the current match when an earlier query finishes last", async () => 
 	await act(async () => pending[1]([{ id: "current", title: "Current" }]));
 	await act(async () => pending[0]([{ id: "stale", title: "Stale" }]));
 	expect(container.textContent).not.toContain("Stale");
-	container.querySelector("button")?.click();
+	container.querySelector<HTMLButtonElement>(".conversation-row")?.click();
 	expect(select).toHaveBeenCalledWith("current", "Current");
 });
 

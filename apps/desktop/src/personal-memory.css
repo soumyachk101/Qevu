@@ -1,71 +1,149 @@
 /**
- * [INPUT]: Chat supplies theme colors and shared button and focus styles.
- * [OUTPUT]: Styles the fact editor, provenance metadata, clear actions and reduced-motion rules.
+ * [INPUT]: Chat supplies --qv-* theme tokens and shared Button primitives.
+ * [OUTPUT]: Refined card-based Personal memory drawer with crisp form fields, readable Save/Cancel buttons and provenance rows.
  * [POS]: Loaded with PersonalMemory in the saved conversation view.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 .personal-memory {
-	border-block-start: 1px solid var(--divider);
-	padding-block: 0.35rem;
+	padding-block: 0.35rem 0;
 }
 
 .personal-memory summary {
 	width: fit-content;
-	font-weight: 600;
+	font-weight: 550;
 	cursor: pointer;
-	padding: 0.25rem;
+	padding: 0.25rem 0.35rem;
+	border-radius: 0.4rem;
+}
+
+.personal-memory summary:hover {
+	color: var(--qv-text);
+	background: var(--qv-hover);
 }
 
 .memory-controls {
 	display: grid;
-	gap: 0.6rem;
-	max-block-size: 45vh;
+	gap: 0.75rem;
+	max-block-size: 42vh;
 	overflow: auto;
-	padding: 0.4rem;
+	margin-block-start: 0.45rem;
+	padding: 0.95rem 1.05rem;
+	background: var(--qv-surface);
+	border: 1px solid var(--qv-border);
+	border-radius: 0.85rem;
+}
+
+.memory-controls > label {
+	display: grid;
+	gap: 0.35rem;
+	font-size: 0.8125rem;
+	font-weight: 550;
+	color: var(--qv-text);
+}
+
+.memory-controls > label:has(input[type="checkbox"]) {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	cursor: pointer;
+	width: fit-content;
+}
+
+.memory-controls form {
+	display: grid;
+	gap: 0.6rem;
+}
+
+.memory-controls form label {
+	display: grid;
+	gap: 0.35rem;
+	font-size: 0.8125rem;
+	font-weight: 550;
+	color: var(--qv-text);
 }
 
 .memory-controls :is(select, textarea) {
 	display: block;
 	box-sizing: border-box;
 	inline-size: 100%;
+	min-inline-size: 0;
 	font: inherit;
-	color: var(--text);
-	background: var(--surface-subtle);
-	border: 1px solid var(--border-subtle);
-	border-radius: 0.625rem;
-	padding: 0.48rem 0.65rem;
+	font-size: 0.84375rem;
+	color: var(--qv-text);
+	background: var(--qv-bg);
+	border: 1px solid var(--qv-border);
+	border-radius: 0.5rem;
+	padding: 0.5rem 0.7rem;
 	transition: border-color 140ms var(--ease-out);
+}
+
+.memory-controls :is(select, textarea):focus {
+	outline: none;
+	border-color: var(--qv-accent);
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--qv-accent) 18%, transparent);
 }
 
 .memory-controls textarea {
 	resize: vertical;
-	margin-block-end: 0.5rem;
+	min-block-size: 3.5rem;
+	line-height: 1.5;
+}
+
+.memory-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.memory-actions button {
+	white-space: nowrap;
+	padding-inline: 0.9rem;
 }
 
 .memory-controls ul {
 	margin: 0;
 	padding: 0;
 	list-style: none;
+	display: grid;
 }
 
 .memory-controls li {
-	border-block-start: 1px solid var(--divider);
-	padding-block: 0.5rem;
+	border-block-start: 1px solid var(--qv-border);
+	padding-block: 0.7rem;
+	display: grid;
+	gap: 0.35rem;
 }
 
 .memory-controls p {
 	margin: 0;
+	font-size: 0.84375rem;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 
+.memory-controls p[role="status"] {
+	color: var(--qv-muted);
+	font-size: 0.8rem;
+}
+
+.memory-controls p[role="status"]:empty {
+	display: none;
+}
+
+.memory-controls p[role="alert"] {
+	color: var(--qv-danger);
+	font-size: 0.8rem;
+}
+
 .memory-provenance {
-	margin-block: 0.25rem 0.45rem;
-	color: var(--secondary);
+	color: var(--qv-muted);
+	font-size: 0.78rem;
 }
 
 .memory-disabled-note {
-	color: var(--secondary);
+	color: var(--qv-muted);
+	font-size: 0.8125rem;
 }
 
 .memory-clear-confirm {
@@ -75,11 +153,14 @@
 }
 
 .memory-controls a {
-	color: var(--accent);
+	color: var(--qv-accent);
 }
 
-.memory-controls input {
-	accent-color: var(--accent);
+.memory-controls input[type="checkbox"] {
+	accent-color: var(--qv-accent);
+	inline-size: 1rem;
+	block-size: 1rem;
+	margin: 0;
 }
 
 .memory-controls > button {
@@ -87,13 +168,14 @@
 }
 
 .personal-memory :focus-visible {
-	outline: 2px solid var(--accent);
+	outline: 2px solid var(--qv-focus);
 	outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.personal-memory,
-	.memory-controls {
+	.memory-controls,
+	.memory-controls :is(select, textarea) {
 		scroll-behavior: auto;
 		transition: none;
 		animation: none;

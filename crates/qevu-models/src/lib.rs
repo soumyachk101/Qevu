@@ -1,12 +1,15 @@
-//! [INPUT]: Embedded Gemma manifest, trusted host grants and app-data directory.
-//! [OUTPUT]: Artifact inventory, verified installation, cancellation and runtime leases.
+//! [INPUT]: Embedded model catalog, trusted host grants and app-data directory.
+//! [OUTPUT]: Catalog, verified per-model installation, cancellation and shared read leases.
 //! [POS]: Rust host boundary. Run filesystem and transfer operations on blocking workers.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
+mod catalog;
 mod network;
 mod store;
 pub mod updates;
 
+pub use catalog::{Artifact, CandidateCapabilities, Manifest};
+pub use network::ModelDownload;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -22,6 +25,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     InvalidManifest,
+    UnknownModel,
     UnsafePath,
     DestinationDenied,
     Missing,
@@ -48,72 +52,6 @@ impl std::error::Error for Error {}
 pub enum ArtifactId {
     Text,
     Projector,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Artifact {
-    pub role: ArtifactId,
-    pub name: String,
-    pub bytes: u64,
-    pub sha256: String,
-    pub url: String,
-    #[serde(default)]
-    pub optional: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct Manifest {
-    pub model_id: String,
-    pub immutable_revision: String,
-    pub license_id: String,
-    pub license_url: String,
-    files: Vec<Artifact>,
-}
-
-impl Manifest {
-    fn parse(json: &str) -> Result<Self> {
-        let manifest: Self = serde_json::from_str(json).map_err(|_| Error::InvalidManifest)?;
-        let revision = &manifest.immutable_revision;
-        if revision.len() != 40
-            || !revision.bytes().all(|b| b.is_ascii_hexdigit())
-            || manifest.files.len() != 2
-        {
-            return Err(Error::InvalidManifest);
-        }
-        for role in [ArtifactId::Text, ArtifactId::Projector] {
-            let f = manifest
-                .files
-                .iter()
-                .find(|f| f.role == role)
-                .ok_or(Error::InvalidManifest)?;
-            let url = format!(
-                "https://huggingface.co/{}/resolve/{revision}/{}",
-                manifest.model_id, f.name
-            );
-            if !f.name.ends_with(".gguf")
-                || f.name.len() > 128
-                || !f
-                    .name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-                || !f.name.starts_with("gemma-")
-                || f.optional != (role == ArtifactId::Projector)
-                || f.sha256.len() != 64
-                || !f.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-                || !(1..=8 * 1024_u64.pow(3)).contains(&f.bytes)
-                || f.url != url
-            {
-                return Err(Error::InvalidManifest);
-            }
-        }
-        if manifest.files[0]
-            .name
-            .eq_ignore_ascii_case(&manifest.files[1].name)
-        {
-            return Err(Error::InvalidManifest);
-        }
-        Ok(manifest)
-    }
 }
 
 /// Construct only after the host approves network access for this specific artifact.
@@ -179,6 +117,13 @@ pub struct Progress {
     pub total: u64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelProgress {
+    pub model_id: String,
+    #[serde(flatten)]
+    pub progress: Progress,
+}
+
 impl Artifact {
     fn progress(&self, phase: Phase, completed: u64) -> Progress {
         Progress {
@@ -229,21 +174,21 @@ impl Paths {
 
 pub struct ModelManager {
     root: PathBuf,
-    manifest: Manifest,
+    models: Vec<Manifest>,
 }
 
 impl ModelManager {
     /// The host supplies its absolute, link-free app-data directory. Missing directories are created.
     pub fn open(app_data: &Path) -> Result<Self> {
-        Self::from_manifest(app_data, PINNED_MANIFEST)
+        Self::from_catalog(app_data, PINNED_MANIFEST, catalog::PINNED_CATALOG)
     }
 
-    fn from_manifest(app_data: &Path, json: &str) -> Result<Self> {
-        let manifest = Manifest::parse(json)?;
+    fn from_catalog(app_data: &Path, default: &str, optional: &str) -> Result<Self> {
+        let models = catalog::parse(default, optional)?;
         let root = store::root(app_data)?;
-        let manager = Self { root, manifest };
-        for spec in manager.list() {
-            let (_, paths) = manager.entry(spec.role);
+        let manager = Self { root, models };
+        for spec in manager.catalog().iter().flat_map(Manifest::files) {
+            let paths = manager.paths(spec);
             let _lock = match store::lock(&paths.lock, false) {
                 Err(Error::Busy) => continue,
                 result => result?,
@@ -257,35 +202,53 @@ impl ModelManager {
     }
 
     pub fn manifest(&self) -> &Manifest {
-        &self.manifest
+        &self.models[0]
     }
 
     pub fn list(&self) -> &[Artifact] {
-        &self.manifest.files
+        self.manifest().files()
     }
 
-    fn entry(&self, role: ArtifactId) -> (&Artifact, Paths) {
-        let spec = self
-            .list()
+    fn artifact(&self, role: ArtifactId) -> &Artifact {
+        self.list()
             .iter()
             .find(|f| f.role == role)
-            .expect("validated role");
+            .expect("validated role")
+    }
+
+    fn paths(&self, spec: &Artifact) -> Paths {
         let path = |suffix: &str| self.root.join(format!("{}{suffix}", spec.name));
-        (
-            spec,
-            Paths {
-                active: path(""),
-                part: path(".part"),
-                tag: path(".etag"),
-                import: path(".import"),
-                lock: path(".lock"),
-            },
-        )
+        Paths {
+            active: path(""),
+            part: path(".part"),
+            tag: path(".etag"),
+            import: path(".import"),
+            lock: path(".lock"),
+        }
     }
 
     /// Verify the active file against the manifest, including after a restart.
     pub fn status(&self, id: ArtifactId) -> Result<Status> {
-        let (spec, paths) = self.entry(id);
+        self.artifact_status(self.artifact(id))
+    }
+
+    pub fn model_status(&self, model_id: &str) -> Result<Status> {
+        self.artifact_status(self.model(model_id)?.text())
+    }
+
+    /// A startup hint for restoring a preference. Only the inventory and a verified lease establish readiness.
+    pub fn has_model_file(&self, model_id: &str) -> Result<bool> {
+        let spec = self.model(model_id)?.text();
+        let paths = self.paths(spec);
+        let _lock = store::lock(&paths.lock, true)?;
+        match store::read(&paths.active)? {
+            Some(file) => Ok(file.metadata()?.len() == spec.bytes),
+            None => Ok(false),
+        }
+    }
+
+    fn artifact_status(&self, spec: &Artifact) -> Result<Status> {
+        let paths = self.paths(spec);
         let _lock = match store::lock(&paths.lock, true) {
             Err(Error::Busy) => return Ok(Status::Busy),
             result => result?,
@@ -306,7 +269,15 @@ impl ModelManager {
     }
 
     pub fn lease(&self, id: ArtifactId) -> Result<ReadLease> {
-        let (spec, paths) = self.entry(id);
+        self.lease_artifact(self.artifact(id))
+    }
+
+    pub fn lease_model(&self, model_id: &str) -> Result<ReadLease> {
+        self.lease_artifact(self.model(model_id)?.text())
+    }
+
+    fn lease_artifact(&self, spec: &Artifact) -> Result<ReadLease> {
+        let paths = self.paths(spec);
         let lock = store::lock(&paths.lock, true)?;
         verify(
             store::read(&paths.active)?.ok_or(Error::Missing)?,
@@ -321,7 +292,15 @@ impl ModelManager {
     }
 
     pub fn remove(&self, id: ArtifactId) -> Result<()> {
-        let (_, paths) = self.entry(id);
+        Self::remove_artifact(self.paths(self.artifact(id)))
+    }
+
+    /// Remove the text artifact only. Gemma's projector has its own lifecycle.
+    pub fn remove_model(&self, model_id: &str) -> Result<()> {
+        Self::remove_artifact(self.paths(self.model(model_id)?.text()))
+    }
+
+    fn remove_artifact(paths: Paths) -> Result<()> {
         let _lock = store::lock(&paths.lock, false)?;
         paths.clear_download()?;
         store::remove(&paths.import)?;
@@ -330,7 +309,7 @@ impl ModelManager {
 
     /// Discard only this artifact's staging files. Installed weights and lock persist.
     pub fn discard_partial(&self, id: ArtifactId) -> Result<()> {
-        let (_, paths) = self.entry(id);
+        let paths = self.paths(self.artifact(id));
         let _lock = store::lock(&paths.lock, false)?;
         paths.clear_download()?;
         store::remove(&paths.import)
@@ -341,10 +320,43 @@ impl ModelManager {
         id: ArtifactId,
         source: ApprovedFile,
         cancel: &Cancellation,
+        progress: impl FnMut(Progress),
+    ) -> Result<()> {
+        self.import_artifact(self.artifact(id), source, cancel, progress)
+    }
+
+    pub fn import_model(
+        &self,
+        model_id: &str,
+        source: ApprovedFile,
+        cancel: &Cancellation,
+        mut progress: impl FnMut(ModelProgress),
+    ) -> Result<()> {
+        let model = self.model(model_id)?;
+        self.import_artifact(model.text(), source, cancel, |event| {
+            progress(ModelProgress {
+                model_id: model.model_id.clone(),
+                progress: event,
+            });
+        })
+    }
+
+    // One writer per store bounds concurrent disk reservations across processes.
+    fn writer(&self, paths: &Paths) -> Result<(File, File)> {
+        let slot = store::lock(&self.root.join("transfer.lock"), false)?;
+        let artifact = store::lock(&paths.lock, false)?;
+        Ok((slot, artifact))
+    }
+
+    fn import_artifact(
+        &self,
+        spec: &Artifact,
+        source: ApprovedFile,
+        cancel: &Cancellation,
         mut progress: impl FnMut(Progress),
     ) -> Result<()> {
-        let (spec, paths) = self.entry(id);
-        let _lock = store::lock(&paths.lock, false)?;
+        let paths = self.paths(spec);
+        let _locks = self.writer(&paths)?;
         let mut input = source.0;
         cancel.check()?;
         if input.metadata()?.len() != spec.bytes {
@@ -371,14 +383,14 @@ impl ModelManager {
             }
             out.sync_all()?;
             drop(out);
-            self.install(&paths.import, &paths, spec, cancel, &mut progress)
+            Self::install(&paths.import, &paths, spec, cancel, &mut progress)?;
+            paths.clear_download()
         })();
         store::remove(&paths.import)?;
         result
     }
 
     fn install(
-        &self,
         staged: &Path,
         paths: &Paths,
         spec: &Artifact,

@@ -1,6 +1,6 @@
-//! [INPUT]: One host grant, embedded artifact URL and exclusive filesystem lock.
+//! [INPUT]: Host consent for one pinned artifact and an exclusive writer reservation.
 //! [OUTPUT]: Bounded HTTPS transfer with strong-validator resume and verified promotion.
-//! [POS]: Sole network client. ModelManager owns storage and verification.
+//! [POS]: Model transfers only. ModelManager owns storage and verification.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 use super::*;
@@ -170,16 +170,76 @@ fn body_plan<'a>(
     Ok(BodyPlan { offset, tag })
 }
 
+/// A single host-approved transfer. Dropping the job releases both reservations.
+pub struct ModelDownload {
+    model_id: String,
+    spec: Artifact,
+    paths: Paths,
+    root: PathBuf,
+    cancel: Cancellation,
+    _locks: (File, File),
+}
+
 impl ModelManager {
+    /// Call only after native confirmation. Reserve before dispatching the worker.
+    /// A retry requires fresh approval and gets a new cancellation token.
+    pub fn approve_model_download(&self, model_id: &str) -> Result<ModelDownload> {
+        let model = self.model(model_id)?;
+        self.reserve(model, model.text(), Cancellation::default())
+    }
+
+    fn reserve(
+        &self,
+        model: &Manifest,
+        spec: &Artifact,
+        cancel: Cancellation,
+    ) -> Result<ModelDownload> {
+        cancel.check()?;
+        let paths = self.paths(spec);
+        let locks = self.writer(&paths)?;
+        Ok(ModelDownload {
+            model_id: model.model_id.clone(),
+            spec: spec.clone(),
+            paths,
+            root: self.root.clone(),
+            cancel,
+            _locks: locks,
+        })
+    }
+
     /// Run on a host worker with a Tokio runtime. Hashing and filesystem calls are synchronous.
-    /// A retry consumes a fresh grant. Dropping the future releases the artifact lock.
     pub async fn download(
         &self,
         grant: DownloadGrant,
         cancel: &Cancellation,
         mut progress: impl FnMut(Progress),
     ) -> Result<()> {
-        let (spec, _) = self.entry(grant.0);
+        self.reserve(self.manifest(), self.artifact(grant.0), cancel.clone())?
+            .run(&mut progress)
+            .await
+    }
+}
+
+impl ModelDownload {
+    /// Retain this job-specific handle in the host. It also cancels a pending request.
+    pub fn cancellation(&self) -> Cancellation {
+        self.cancel.clone()
+    }
+
+    pub async fn download(self, mut progress: impl FnMut(ModelProgress)) -> Result<()> {
+        let model_id = self.model_id.clone();
+        self.run(&mut |event| {
+            progress(ModelProgress {
+                model_id: model_id.clone(),
+                progress: event,
+            });
+        })
+        .await
+    }
+
+    async fn run(self, progress: &mut impl FnMut(Progress)) -> Result<()> {
+        self.cancel.check()?;
+        let spec = &self.spec;
         let url = Url::parse(&spec.url).map_err(|_| Error::InvalidManifest)?;
         destination(&url)?;
         let client = Client::builder()
@@ -196,14 +256,11 @@ impl ModelManager {
             .timeout(SESSION_LIMIT)
             .build()
             .map_err(network_error)?;
-        self.transfer(grant, cancel, &mut progress, |r| fetch(&client, url, r))
-            .await
+        self.transfer(progress, |r| fetch(&client, url, r)).await
     }
 
     pub(super) async fn transfer<F, Fut>(
-        &self,
-        grant: DownloadGrant,
-        cancel: &Cancellation,
+        self,
         progress: &mut impl FnMut(Progress),
         request: F,
     ) -> Result<()>
@@ -211,17 +268,18 @@ impl ModelManager {
         F: FnOnce(Option<Resume>) -> Fut,
         Fut: Future<Output = Result<Response>>,
     {
-        let (spec, paths) = self.entry(grant.0);
-        let _lock = store::lock(&paths.lock, false)?;
+        let spec = &self.spec;
+        let paths = &self.paths;
+        let cancel = &self.cancel;
         cancel.check()?;
         if let Some(file) = store::read(&paths.active)? {
             match verify(file, spec, cancel, progress) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return paths.clear_download(),
                 Err(Error::DigestMismatch | Error::SizeMismatch) => (),
                 Err(e) => return Err(e),
             }
         }
-        let resume = validator(&paths, spec)?;
+        let resume = validator(paths, spec)?;
         if resume.is_none() {
             paths.clear_download()?;
         }
@@ -263,7 +321,7 @@ impl ModelManager {
                 }
                 file.sync_all()?;
             }
-            self.install(&paths.part, &paths, spec, cancel, progress)?;
+            ModelManager::install(&paths.part, paths, spec, cancel, progress)?;
             paths.clear_download()
         };
         let result = tokio::select! {
@@ -274,7 +332,8 @@ impl ModelManager {
         if matches!(
             result,
             Err(Error::DigestMismatch | Error::SizeMismatch | Error::InvalidResponse)
-        ) {
+        ) || (result.is_err() && validator(paths, spec)?.is_none())
+        {
             paths.clear_download()?;
         }
         result

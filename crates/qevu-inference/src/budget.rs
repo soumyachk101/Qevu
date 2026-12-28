@@ -1,4 +1,4 @@
-//! [INPUT]: Bounded chat history and the authenticated session's template and tokenizer.
+//! [INPUT]: Bounded chat history and the selected session's context, template and tokenizer.
 //! [OUTPUT]: A recent suffix of complete turns and its measured prompt budget.
 //! [POS]: Runtime preflight shares the prompt measurement and fit rule with generation.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::future::Future;
 
 pub(crate) const CONTEXT_TOKENS: u32 = 4096;
-const SAFETY_MARGIN: u32 = 16;
+pub(crate) const SAFETY_MARGIN: u32 = 16;
 const MAX_HISTORY_MESSAGES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -23,13 +23,18 @@ pub struct TurnBudget {
 }
 
 impl TurnBudget {
-    pub(crate) fn measured(prompt: u32, output: u16, omitted: usize) -> Result<Self, Error> {
+    pub(crate) fn measured(
+        context: u32,
+        prompt: u32,
+        output: u16,
+        omitted: usize,
+    ) -> Result<Self, Error> {
         let output_reserve = u32::from(output);
-        if prompt > CONTEXT_TOKENS - SAFETY_MARGIN - output_reserve {
+        if u64::from(prompt) + u64::from(SAFETY_MARGIN + output_reserve) > u64::from(context) {
             return Err(Error::Context);
         }
         Ok(Self {
-            context_tokens: CONTEXT_TOKENS,
+            context_tokens: context,
             prompt_tokens: prompt,
             output_reserve,
             safety_margin: SAFETY_MARGIN,
@@ -109,7 +114,12 @@ impl History {
             .collect()
     }
 
-    async fn select<F, Fut>(&self, output: u16, measure: F) -> Result<TurnBudget, Error>
+    async fn select<F, Fut>(
+        &self,
+        context: u32,
+        output: u16,
+        measure: F,
+    ) -> Result<TurnBudget, Error>
     where
         F: Fn(usize) -> Fut,
         Fut: Future<Output = Result<u32, Error>>,
@@ -117,17 +127,17 @@ impl History {
         let mut low = self.first_candidate;
         let mut high = self.turns;
         let full = measure(low).await?;
-        if let Ok(budget) = TurnBudget::measured(full, output, low) {
+        if let Ok(budget) = TurnBudget::measured(context, full, output, low) {
             return Ok(budget);
         }
         if low == high {
             return Err(Error::Context);
         }
-        let mut best = TurnBudget::measured(measure(high).await?, output, high)?;
-        // Each additional pair adds two framed messages in the pinned Gemma template.
+        let mut best = TurnBudget::measured(context, measure(high).await?, output, high)?;
+        // Each additional pair adds two framed messages in each supported chat template.
         while high - low > 1 {
             let mid = low + (high - low) / 2;
-            if let Ok(budget) = TurnBudget::measured(measure(mid).await?, output, mid) {
+            if let Ok(budget) = TurnBudget::measured(context, measure(mid).await?, output, mid) {
                 high = mid;
                 best = budget;
             } else {
@@ -143,8 +153,9 @@ pub(crate) async fn prepare(
     mut request: ChatRequest,
 ) -> Result<(ChatRequest, TurnBudget), Error> {
     let history = History::inspect(&request)?;
+    session.chat_model.check_messages(&request.messages)?;
     let budget = history
-        .select(request.max_tokens, |omitted| {
+        .select(session.chat_model.context, request.max_tokens, |omitted| {
             let chat = session.chat(history.messages(&request.messages, omitted));
             async move { session.prompt_tokens(&chat).await }
         })
@@ -184,7 +195,7 @@ mod tests {
         let layout = History::inspect(&request).unwrap();
         let fixture_counts = [3953, 3952, 21];
         let budget = layout
-            .select(128, |n| ready(Ok(fixture_counts[n])))
+            .select(CONTEXT_TOKENS, 128, |n| ready(Ok(fixture_counts[n])))
             .await
             .unwrap();
         assert_eq!(budget.omitted_turns, 1);
@@ -199,7 +210,9 @@ mod tests {
             .collect();
         assert_eq!(retained, ["system", "recent", "recent answer", "latest"]);
         assert_eq!(
-            layout.select(128, |_| ready(Ok(3953))).await,
+            layout
+                .select(CONTEXT_TOKENS, 128, |_| ready(Ok(3953)))
+                .await,
             Err(Error::Context)
         );
     }

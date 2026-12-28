@@ -296,7 +296,10 @@ it("opens a search match outside the recent list and retains it after a send", a
 		);
 	});
 	await act(async () => control("Older conversation").click());
-	expect(container.querySelector(".conversation h3")?.textContent).toBe(
+	expect(
+		container.querySelector(".search-matches [aria-current=true]")?.textContent,
+	).toBe("Older conversation");
+	expect(container.querySelector("h3.chat-current-title")?.textContent).toBe(
 		"Older conversation",
 	);
 	await type("Hello");
@@ -312,7 +315,7 @@ it("opens a search match outside the recent list and retains it after a send", a
 		});
 		finish();
 	});
-	expect(container.querySelector(".conversation h3")?.textContent).toBe(
+	expect(container.querySelector("h3.chat-current-title")?.textContent).toBe(
 		"Older conversation",
 	);
 });

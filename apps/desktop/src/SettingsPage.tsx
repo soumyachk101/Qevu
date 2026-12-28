@@ -1,507 +1,415 @@
 /**
- * [INPUT]: Active section selection, host metadata, project selection callbacks, and model/update status listeners.
- * [OUTPUT]: Dedicated full-window Settings workspace organized into Workspace, Capabilities, and System categories.
- * [POS]: Isolates configuration, downloads, tools, backups, voice, web retrieval, and updates from the primary Gemini chat view.
+ * [INPUT]: App owns routing, desktop metadata, project scope, preferences and update operations.
+ * [OUTPUT]: SettingsPage exposes grouped navigation, keyboard access, capability introductions and a modelsContent slot.
+ * [POS]: Settings owns page headings and focus. Appearance and the model library stay mounted across routes.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { ReactNode } from "react";
-import { AppearanceSettings } from "./AppearanceSettings";
+import {
+	type KeyboardEvent,
+	type ReactNode,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import icon from "../src-tauri/icons/icon.png";
 import { AudioLinesIcon } from "./AudioLinesIcon";
 import { BackupPanel } from "./BackupPanel";
 import type { AppInfo } from "./lib/ipc/app-info";
-import { restartApp } from "./lib/ipc/updates";
 import type { Project } from "./lib/ipc/projects";
+import type { UpdateCheckResult, UpdateInstallResult } from "./lib/ipc/updates";
 import { ModelManager, type TextModelStatus } from "./ModelManager";
 import { type CitationTarget, Projects } from "./Projects";
+import { ChatSettings } from "./settings/ChatSettings";
+import { GeneralSettings } from "./settings/GeneralSettings";
+import { type PreferenceProps, Preferences } from "./settings/Preferences";
 import { ToolsPanel } from "./ToolsPanel";
+import { Button, SettingsGroup, SettingsRow } from "./ui/primitives";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { VoicePanel } from "./VoicePanel";
 import { WebPanel } from "./WebPanel";
+import "./settings-page.css";
 
+export type {
+	PreferenceProps,
+	SettingsPreferences,
+} from "./settings/Preferences";
+
+const navGroups = [
+	{
+		group: "Workspace",
+		items: [
+			{
+				id: "general",
+				label: "General",
+				path: "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M7 4v4h4V4zM13 10v4h4v-4zM7 16v4h4v-4z",
+			},
+			{
+				id: "appearance",
+				label: "Appearance",
+				path: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 0v18",
+			},
+			{
+				id: "chat",
+				label: "Chat",
+				path: "M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H10l-5 3v-3a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3ZM8 9h8M8 13h5",
+			},
+		],
+	},
+	{
+		group: "Models & capabilities",
+		items: [
+			{
+				id: "models",
+				label: "Local models",
+				path: "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5",
+			},
+			{
+				id: "voice",
+				label: "Voice (offline)",
+				purpose: "Try dictation and listen to text read aloud on this device.",
+				path: "",
+			},
+			{
+				id: "web",
+				label: "Web retrieval",
+				purpose:
+					"Search the web or read a public page with your approval for each connection.",
+				path: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 0q-8 10 0 20 8-10 0-20ZM2 12h20",
+			},
+		],
+	},
+	{
+		group: "System",
+		items: [
+			{
+				id: "data",
+				label: "Data & privacy",
+				path: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+			},
+			{
+				id: "updates",
+				label: "Updates & restart",
+				path: "M21 12a9 9 0 1 1-9-9c3 0 5 1 9 5M21 3v5h-5",
+			},
+			{
+				id: "about",
+				label: "About",
+				path: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM12 11v6m0-10v.5",
+			},
+		],
+	},
+] as const;
+
+type Destination = (typeof navGroups)[number]["items"][number];
 export type SettingsSection =
-	| "general"
-	| "models"
-	| "projects"
-	| "tools"
+	| Destination["id"]
 	| "backup"
-	| "voice"
-	| "web"
-	| "updates";
+	| "projects"
+	| "tools";
 
 type HostState =
 	| { kind: "loading" }
 	| { kind: "ready"; info: AppInfo }
 	| { kind: "error" };
 
-function sectionIcon(id: SettingsSection): ReactNode {
-	switch (id) {
-		case "general":
-			return (
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.9"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<circle cx="12" cy="12" r="4" />
-					<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-				</svg>
-			);
-		case "models":
-			return (
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.9"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-					<path d="M3.3 7 12 12l8.7-5M12 22V12" />
-				</svg>
-			);
-		case "projects":
-			return (
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.9"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-				</svg>
-			);
-		case "tools":
-			return (
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.9"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-				</svg>
-			);
-		case "voice":
-			return <AudioLinesIcon size={16} />;
-		case "web":
-			return (
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.9"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<circle cx="12" cy="12" r="10" />
-					<path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-				</svg>
-			);
-		case "backup":
-			return (
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.9"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-				</svg>
-			);
-		case "updates":
-			return (
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth="1.9"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-					<path d="M21 3v5h-5" />
-				</svg>
-			);
-	}
-}
-
-const navGroups: ReadonlyArray<{
-	group: string;
-	items: ReadonlyArray<{ id: SettingsSection; label: string }>;
-}> = [
-	{
-		group: "Workspace",
-		items: [
-			{ id: "general", label: "General" },
-			{ id: "models", label: "Local models" },
-			{ id: "projects", label: "Projects & sources" },
-		],
-	},
-	{
-		group: "Capabilities",
-		items: [
-			{ id: "tools", label: "Tools & permissions" },
-			{ id: "voice", label: "Voice (offline)" },
-			{ id: "web", label: "Web retrieval" },
-		],
-	},
-	{
-		group: "System",
-		items: [
-			{ id: "backup", label: "Backup & recovery" },
-			{ id: "updates", label: "Updates & restart" },
-		],
-	},
-];
-
-export function SettingsPage({
-	visible,
-	activeSection,
-	onSelectSection,
-	onClose,
-	hostState,
-	onRetryHost,
-	onTextModelStatus,
-	updateCheck = null,
-	installResult = null,
-	updateChecking = false,
-	updateInstalling = false,
-	updateRestarting = false,
-	updateNotice = "",
-	updateError = "",
-	autoCheckUpdates = true,
-	onToggleAutoCheck,
-	onCheckUpdates,
-	onUpdateAndRestart,
-	onRestart,
-	onUpdateFound,
-	selectedProjectId,
-	onSelectProject,
-	citationTarget,
-	onClearCitationTarget,
-	onWorkspaceRestored,
-}: {
+export interface SettingsPageProps extends PreferenceProps {
 	visible: boolean;
 	activeSection: SettingsSection;
 	onSelectSection: (section: SettingsSection) => void;
 	onClose: () => void;
 	hostState: HostState;
 	onRetryHost: () => void;
-	onTextModelStatus: (status: TextModelStatus) => void;
-	updateCheck?: import("./lib/ipc/updates").UpdateCheckResult | null;
-	installResult?: import("./lib/ipc/updates").UpdateInstallResult | null;
+	modelsContent?: ReactNode;
+	onTextModelStatus?: (status: TextModelStatus) => void;
+	onMemoryChange?: (enabled: boolean) => void;
+	updateCheck?: UpdateCheckResult | null;
+	installResult?: UpdateInstallResult | null;
 	updateChecking?: boolean;
 	updateInstalling?: boolean;
 	updateRestarting?: boolean;
 	updateNotice?: string;
 	updateError?: string;
-	autoCheckUpdates?: boolean;
-	onToggleAutoCheck?: (enabled: boolean) => void;
 	onCheckUpdates?: () => Promise<void> | void;
 	onUpdateAndRestart?: () => Promise<void> | void;
 	onRestart?: () => Promise<void> | void;
 	onUpdateFound?: (version: string | null) => void;
 	selectedProjectId: string | null;
 	onSelectProject: (project: Project | null) => void;
+	onOpenProjects?: () => void;
 	citationTarget: CitationTarget | null;
 	onClearCitationTarget: () => void;
 	onWorkspaceRestored: () => void;
-}) {
-	const currentVersion =
-		hostState.kind === "ready" ? hostState.info.version : "0.2.2";
-	const hasUpdate = Boolean(updateCheck?.updateAvailable);
+}
 
+function moveFocus(event: KeyboardEvent<HTMLElement>) {
+	const items = Array.from(event.currentTarget.querySelectorAll("button"));
+	if (!(event.target instanceof HTMLButtonElement)) return;
+	const index = items.indexOf(event.target);
+	if (index < 0) return;
+	let next: number;
+	switch (event.key) {
+		case "Home":
+			next = 0;
+			break;
+		case "End":
+			next = items.length - 1;
+			break;
+		case "ArrowDown":
+			next = (index + 1) % items.length;
+			break;
+		case "ArrowUp":
+			next = (index + items.length - 1) % items.length;
+			break;
+		default:
+			return;
+	}
+	event.preventDefault();
+	items[next].focus();
+}
+
+function compact() {
+	return window.matchMedia?.("(max-width: 46rem)").matches;
+}
+
+export function SettingsPage(props: SettingsPageProps) {
+	const {
+		visible,
+		activeSection,
+		onSelectSection,
+		onClose,
+		hostState,
+		updateCheck,
+	} = props;
+	const section =
+		activeSection === "backup"
+			? "data"
+			: activeSection === "projects" || activeSection === "tools"
+				? "general"
+				: activeSection;
+	const destination = navGroups
+		.flatMap<Destination>((group) => group.items)
+		.find((item) => item.id === section);
+	const purpose =
+		destination && "purpose" in destination ? destination.purpose : null;
+	const [compactPane, setCompactPane] = useState<"index" | "detail" | null>(
+		null,
+	);
+	const pane = compactPane ?? (section === "general" ? "index" : "detail");
+	const selectedRef = useRef<HTMLButtonElement>(null);
+	const detailRef = useRef<HTMLDivElement>(null);
+
+	function open(destination: SettingsSection) {
+		setCompactPane("detail");
+		onSelectSection(destination);
+	}
+
+	useLayoutEffect(() => {
+		if (!visible) {
+			setCompactPane(null);
+			return;
+		}
+		if (compact() && pane === "index") {
+			selectedRef.current?.focus();
+		} else if (detailRef.current) {
+			detailRef.current.scrollTop = 0;
+			detailRef.current
+				.querySelector<HTMLElement>(`#settings-title-${section}`)
+				?.focus({ preventScroll: true });
+		}
+	}, [visible, section, pane]);
+
+	const info = hostState.kind === "ready" ? hostState.info : null;
 	return (
 		<section
-			className={visible ? "settings-view" : "settings-view is-hidden"}
+			className={
+				visible
+					? "settings-view qv-settings"
+					: "settings-view qv-settings is-hidden"
+			}
+			data-pane={pane}
 			aria-label="Settings"
 			aria-hidden={!visible}
 			onKeyDown={(event) => {
-				if (event.key !== "Escape") return;
-				const tag = (event.target as HTMLElement | null)?.tagName;
-				if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-				onClose();
+				if (event.key !== "Escape" || event.defaultPrevented) return;
+				if (
+					(event.target as HTMLElement).matches(
+						"input, textarea, select, [contenteditable=true]",
+					)
+				)
+					return;
+				event.preventDefault();
+				if (pane === "detail" && compact()) setCompactPane("index");
+				else onClose();
 			}}
 		>
-			<aside className="settings-nav" aria-label="Settings sections">
-				<button type="button" className="settings-back-btn" onClick={onClose}>
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="2"
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M19 12H5" />
-						<path d="m12 19-7-7 7-7" />
-					</svg>
-					Back to chat
-				</button>
-				<h2 className="settings-nav-title">Settings</h2>
-				<nav className="settings-nav-groups">
+			<aside className="qv-settings-index">
+				<h2>Settings</h2>
+				<nav aria-label="Settings sections" onKeyDown={moveFocus}>
 					{navGroups.map((group) => (
-						<div key={group.group} className="settings-nav-group">
-							<span className="settings-group-label">{group.group}</span>
-							<div className="settings-nav-list">
-								{group.items.map((section) => (
-									<button
-										key={section.id}
-										type="button"
-										className="settings-nav-item"
-										aria-current={
-											activeSection === section.id ? "page" : undefined
-										}
-										onClick={() => onSelectSection(section.id)}
-									>
-										{sectionIcon(section.id)}
-										<span>{section.label}</span>
-										{section.id === "updates" && hasUpdate && (
-											<span className="settings-nav-badge">
-												v{updateCheck?.latestVersion}
-											</span>
-										)}
-									</button>
-								))}
-							</div>
+						<div key={group.group} className="qv-settings-group">
+							<h3>{group.group}</h3>
+							{group.items.map((item) => (
+								<Button
+									key={item.id}
+									variant="quiet"
+									className="settings-nav-item"
+									data-section={item.id}
+									ref={section === item.id ? selectedRef : undefined}
+									aria-current={section === item.id ? "page" : undefined}
+									onClick={() => open(item.id)}
+								>
+									{item.id === "voice" ? (
+										<AudioLinesIcon size={16} />
+									) : (
+										<svg
+											width="16"
+											height="16"
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											strokeWidth="1.8"
+											strokeLinecap="round"
+											strokeLinejoin="round"
+											aria-hidden="true"
+										>
+											<path d={item.path} />
+										</svg>
+									)}
+									<span>{item.label}</span>
+									{item.id === "updates" && updateCheck?.updateAvailable && (
+										<small>v{updateCheck.latestVersion}</small>
+									)}
+								</Button>
+							))}
 						</div>
 					))}
 				</nav>
-				<div className="settings-nav-footer">
-					<span className="settings-version-tag">qevu v{currentVersion}</span>
-				</div>
 			</aside>
-			<div className="settings-main">
+			<div className="qv-settings-detail" ref={detailRef}>
 				<div
 					className={
-						activeSection === "general"
-							? "settings-panel"
-							: "settings-panel is-hidden"
+						purpose ? "settings-panel qv-capability-page" : "settings-panel"
 					}
+					data-section={section}
 				>
-					<header className="settings-panel-header">
-						<span className="settings-panel-eyebrow">Workspace</span>
-						<h3>General</h3>
-						<p>
-							Theme preferences, on-device privacy guarantees, and desktop
-							runtime controls.
+					<Button
+						variant="quiet"
+						className="qv-settings-up"
+						onClick={() => setCompactPane("index")}
+					>
+						<span aria-hidden="true">‹</span> All settings
+					</Button>
+					<h3
+						id={`settings-title-${section}`}
+						tabIndex={-1}
+						className="qv-settings-title"
+						aria-describedby={purpose ? "settings-purpose" : undefined}
+					>
+						{destination?.label}
+					</h3>
+					{purpose && (
+						<p id="settings-purpose" className="qv-capability-purpose">
+							{purpose}
 						</p>
-					</header>
-					<div className="settings-general-pills">
-						<span className="settings-chip">100% On-Device</span>
-						<span className="settings-chip">Zero Telemetry</span>
-						<span className="settings-chip">
-							{hostState.kind === "ready"
-								? `${hostState.info.platform} (${hostState.info.arch})`
-								: "Desktop Native"}
-						</span>
+					)}
+					<Preferences
+						section={section}
+						preferences={props.preferences}
+						onSavePreferences={props.onSavePreferences}
+						preferencesError={props.preferencesError}
+						onRetryPreferences={props.onRetryPreferences}
+						autoCheckUpdates={props.autoCheckUpdates}
+						onToggleAutoCheck={props.onToggleAutoCheck}
+					/>
+					<div hidden={section !== "models"} className="qv-settings-models">
+						{props.modelsContent ?? (
+							<ModelManager onTextStatus={props.onTextModelStatus} />
+						)}
 					</div>
-					<div className="settings-card">
-						<h4>Appearance</h4>
-						<p>Match macOS appearance or pin light and dark surfaces.</p>
-						<AppearanceSettings />
-					</div>
-					<div className="settings-card">
-						<div className="settings-card-split">
-							<div>
-								<h4>Desktop runtime</h4>
-								<output className="app-version-pill">
-									{hostState.kind === "loading" && "Reading desktop version…"}
-									{hostState.kind === "ready" &&
-										`${hostState.info.productName} ${hostState.info.version} · ${hostState.info.platform} (${hostState.info.arch})`}
-									{hostState.kind === "error" &&
-										"Couldn’t read the desktop version."}
-								</output>
-							</div>
-							<div className="settings-card-actions">
-								{hostState.kind === "error" && (
-									<button type="button" onClick={onRetryHost}>
-										Try again
-									</button>
-								)}
-								<button
-									type="button"
-									onClick={() => void (onRestart ? onRestart() : restartApp())}
-								>
-									Restart app
-								</button>
-							</div>
-						</div>
-					</div>
-					<div className="settings-card">
-						<h4>Privacy guarantee</h4>
-						<p>
-							Conversations, project indexes, and personal memory are stored
-							locally under your user profile. Network requests never leave your
-							device unless you explicitly confirm a model download, web query,
-							or update check.
-						</p>
-					</div>
-				</div>
-				<div
-					className={
-						activeSection === "models"
-							? "settings-panel"
-							: "settings-panel is-hidden"
-					}
-				>
-					<header className="settings-panel-header">
-						<span className="settings-panel-eyebrow">Workspace</span>
-						<h3>Local models</h3>
-						<p>
-							Manage pinned GGUF artifacts for offline chat and optional vision
-							understanding. Active downloads keep running if you return to
-							chat.
-						</p>
-					</header>
-					<div className="settings-card">
-						<ModelManager onTextStatus={onTextModelStatus} />
-					</div>
-				</div>
-				{activeSection === "projects" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Workspace</span>
-							<h3>Projects &amp; sources</h3>
-							<p>
-								Index local documents for grounded replies with verified page
-								and line citations.
-							</p>
-						</header>
-						<div className="settings-card">
+					{visible && section === "general" && (
+						<GeneralSettings
+							selectedProjectId={props.selectedProjectId}
+							onSelectProject={props.onSelectProject}
+							onOpenProjects={() =>
+								props.onOpenProjects ? props.onOpenProjects() : open("projects")
+							}
+						/>
+					)}
+					{visible && section === "chat" && (
+						<ChatSettings
+							onOpenModels={() => open("models")}
+							onMemoryChange={props.onMemoryChange}
+						/>
+					)}
+					{visible && activeSection === "projects" && (
+						<div className="qv-settings-body">
 							<Projects
-								selectedProjectId={selectedProjectId}
-								onSelectProject={onSelectProject}
-								citationTarget={citationTarget}
-								onClearCitationTarget={onClearCitationTarget}
+								selectedProjectId={props.selectedProjectId}
+								onSelectProject={props.onSelectProject}
+								citationTarget={props.citationTarget}
+								onClearCitationTarget={props.onClearCitationTarget}
 							/>
 						</div>
-					</div>
-				)}
-				{activeSection === "tools" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Capabilities</span>
-							<h3>Tools &amp; permissions</h3>
-							<p>
-								Approve deterministic local tools and control individual
-								read-only file access.
-							</p>
-						</header>
-						<div className="settings-card">
-							<ToolsPanel />
+					)}
+					{visible && activeSection === "tools" && <ToolsPanel />}
+					{visible && section === "voice" && <VoicePanel />}
+					{visible && section === "web" && <WebPanel />}
+					{visible && section === "data" && (
+						<BackupPanel onRestored={props.onWorkspaceRestored} />
+					)}
+					{visible && section === "updates" && (
+						<UpdatesPanel
+							currentVersion={info?.version ?? updateCheck?.currentVersion}
+							checkResult={updateCheck}
+							installResult={props.installResult}
+							checking={props.updateChecking}
+							updating={props.updateInstalling}
+							restarting={props.updateRestarting}
+							notice={props.updateNotice}
+							error={props.updateError}
+							onCheckUpdates={props.onCheckUpdates}
+							onUpdateAndRestart={props.onUpdateAndRestart}
+							onRestart={props.onRestart}
+							onUpdateFound={props.onUpdateFound}
+						/>
+					)}
+					<div hidden={section !== "about"}>
+						<div className="qv-about">
+							<img src={icon} alt="" width="76" height="76" />
+							<div>
+								<strong>qevu</strong>
+								<p className="qv-description">
+									Private conversations with models on your device.
+								</p>
+							</div>
 						</div>
+						<SettingsGroup title="Desktop app">
+							<SettingsRow label="Installed version">
+								<output>
+									{hostState.kind === "loading" && "Reading app details…"}
+									{info &&
+										`${info.productName} ${info.version} · ${info.platform} (${info.arch})`}
+									{hostState.kind === "error" && "Couldn’t read app details."}
+								</output>
+								{hostState.kind === "error" && (
+									<Button onClick={props.onRetryHost}>Try again</Button>
+								)}
+							</SettingsRow>
+							<SettingsRow
+								label="Software updates"
+								description={
+									updateCheck?.updateAvailable
+										? `Version ${updateCheck.latestVersion} is available.`
+										: undefined
+								}
+							>
+								<Button onClick={() => open("updates")}>
+									Updates & restart
+								</Button>
+							</SettingsRow>
+						</SettingsGroup>
 					</div>
-				)}
-				{activeSection === "voice" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Capabilities</span>
-							<h3>Voice (offline)</h3>
-							<p>
-								Push-to-talk local audio capture and speech synthesis with zero
-								cloud fallback.
-							</p>
-						</header>
-						<div className="settings-card">
-							<VoicePanel />
-						</div>
-					</div>
-				)}
-				{activeSection === "web" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">Capabilities</span>
-							<h3>Web retrieval</h3>
-							<p>
-								Optional web search and sanitized URL reading. Off by default
-								and confirmed before every connection.
-							</p>
-						</header>
-						<div className="settings-card">
-							<WebPanel />
-						</div>
-					</div>
-				)}
-				{activeSection === "backup" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">System</span>
-							<h3>Backup &amp; recovery</h3>
-							<p>
-								Export encrypted workspace archives (Argon2id +
-								XChaCha20-Poly1305) or restore safely from disk.
-							</p>
-						</header>
-						<div className="settings-card">
-							<BackupPanel onRestored={onWorkspaceRestored} />
-						</div>
-					</div>
-				)}
-				{activeSection === "updates" && (
-					<div className="settings-panel">
-						<header className="settings-panel-header">
-							<span className="settings-panel-eyebrow">System</span>
-							<h3>Updates &amp; restart</h3>
-							<p>
-								Auto-detect new GitHub Releases, verify SHA-256 checksums, and
-								update and restart in one click.
-							</p>
-						</header>
-						<div className="settings-card">
-							<UpdatesPanel
-								currentVersion={currentVersion}
-								checkResult={updateCheck}
-								installResult={installResult}
-								checking={updateChecking}
-								updating={updateInstalling}
-								restarting={updateRestarting}
-								notice={updateNotice}
-								error={updateError}
-								autoCheck={autoCheckUpdates}
-								onToggleAutoCheck={onToggleAutoCheck}
-								onCheckUpdates={onCheckUpdates}
-								onUpdateAndRestart={onUpdateAndRestart}
-								onRestart={onRestart}
-								onUpdateFound={onUpdateFound}
-							/>
-						</div>
-					</div>
-				)}
+				</div>
 			</div>
 		</section>
 	);

@@ -1,0 +1,129 @@
+/**
+ * [INPUT]: VoicePanel supplies the shared settings rows, native meter and preview fields.
+ * [OUTPUT]: Theme-aware microphone controls and full-width previews wrap within the settings measure.
+ * [POS]: VoicePanel imports this sheet. SettingsPage owns the page heading and scroll container.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.qv-voice-panel {
+	max-inline-size: 46rem;
+	min-inline-size: 0;
+	margin-inline: auto;
+	overflow-wrap: anywhere;
+	color: var(--qv-text);
+}
+
+.qv-voice-panel > .qv-group + .qv-group {
+	margin-block-start: var(--qv-space-5);
+}
+
+.qv-voice-panel .qv-group-body {
+	min-inline-size: 0;
+	padding: var(--qv-space-4);
+	border-radius: var(--qv-group-radius);
+}
+
+.qv-voice-panel .qv-row {
+	flex-wrap: wrap;
+	gap: var(--qv-space-2) var(--qv-space-4);
+	min-block-size: 0;
+	padding: 0;
+}
+
+.qv-voice-panel .qv-row-controls {
+	flex-wrap: wrap;
+	gap: var(--qv-space-2);
+}
+
+.qv-voice-panel .qv-voice-mic {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--qv-space-2);
+	font-weight: 500;
+}
+
+.qv-voice-panel .qv-voice-mic .audio-lines-icon {
+	color: var(--qv-muted);
+}
+
+.qv-voice-panel .qv-voice-mic[data-recording="true"] .audio-lines-icon {
+	color: var(--qv-danger);
+}
+
+.qv-voice-panel meter {
+	display: block;
+	inline-size: min(100%, 13rem);
+	margin-block-start: var(--qv-space-1);
+	accent-color: var(--qv-accent);
+}
+
+.qv-voice-panel .qv-voice-transcript {
+	margin-block-start: var(--qv-space-4);
+	border-block-start: 1px solid var(--qv-border);
+	padding-block-start: var(--qv-space-4);
+}
+
+.qv-voice-panel .qv-row:has(textarea) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--qv-space-2);
+}
+
+.qv-voice-panel .qv-row-copy label {
+	font-weight: 500;
+}
+
+.qv-voice-panel .qv-row .qv-row-controls textarea {
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 5.5rem;
+	resize: vertical;
+	padding: var(--qv-space-2) var(--qv-space-3);
+	border: 1px solid var(--qv-control-border);
+	border-radius: var(--qv-radius);
+	background: var(--qv-raised);
+	color: var(--qv-text);
+	font: inherit;
+	line-height: 1.5;
+}
+
+.qv-voice-panel textarea::placeholder {
+	color: var(--qv-muted);
+	opacity: 1;
+}
+
+.qv-voice-panel .qv-voice-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--qv-space-2) var(--qv-space-3);
+	inline-size: 100%;
+	margin-block-start: var(--qv-space-1);
+}
+
+.qv-voice-panel .qv-voice-footer > :first-child {
+	flex: 1 1 13rem;
+	min-inline-size: 0;
+}
+
+.qv-voice-panel .qv-button {
+	min-inline-size: 0;
+	white-space: normal;
+}
+
+.qv-voice-panel :is(.qv-button, textarea):focus-visible {
+	outline: 2px solid var(--qv-focus);
+	outline-offset: 2px;
+}
+
+.qv-voice-panel p[role="alert"] {
+	margin: var(--qv-space-2) 0 0;
+	font-size: 0.8125rem;
+	color: var(--qv-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.qv-voice-panel :is(.qv-button, textarea, meter) {
+		transition: none;
+	}
+}

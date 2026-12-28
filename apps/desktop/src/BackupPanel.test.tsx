@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * [INPUT]: BackupPanel rendered against mocked native backup commands.
- * [OUTPUT]: Verifies encrypted backup creation, listing refresh, and staged restore failure/success alerts.
+ * [OUTPUT]: Verifies encrypted creation, explicit confirmation before replacement, and restore outcomes.
  * [POS]: Validates LUM-15 renderer backup/restore workflow and error surfacing.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -112,12 +112,30 @@ it("creates and restores encrypted backups and reports errors safely", async () 
 	const restorePass = container.querySelector(
 		"#backup-restore-passphrase",
 	) as HTMLInputElement;
+	async function confirmRestore() {
+		await act(async () => restorePass.form?.requestSubmit());
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+			"Replace your current workspace with nightly.qvbak?",
+		);
+		const replace = container.querySelector<HTMLButtonElement>(
+			'button[data-variant="destructive"]',
+		);
+		expect(replace?.textContent).toBe("Replace workspace");
+		await act(async () => replace?.click());
+	}
 	await act(async () => {
 		setInput(restorePass, "wrong-passphrase-1");
 	});
-	await act(async () => {
-		restorePass.form?.requestSubmit();
-	});
+	await act(async () => restorePass.form?.requestSubmit());
+	const cancel = Array.from(container.querySelectorAll("button")).find(
+		(button) => button.textContent === "Cancel",
+	);
+	expect(cancel).toBeDefined();
+	await act(async () => cancel?.click());
+	expect(native.mock.calls.some(([cmd]) => cmd === "backup_restore")).toBe(
+		false,
+	);
+	await confirmRestore();
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain(
 		"Invalid input",
 	);
@@ -126,9 +144,7 @@ it("creates and restores encrypted backups and reports errors safely", async () 
 	await act(async () => {
 		setInput(restorePass, "correct-passphrase-123");
 	});
-	await act(async () => {
-		restorePass.form?.requestSubmit();
-	});
+	await confirmRestore();
 	expect(container.querySelector('[role="status"]')?.textContent).toContain(
 		"Restored workspace from nightly.qvbak",
 	);

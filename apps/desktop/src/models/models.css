@@ -1,0 +1,216 @@
+/**
+ * [INPUT]: ModelLibrary and ModelPicker use the shared Settings rows, controls and theme tokens.
+ * [OUTPUT]: Scoped catalog layout, transfer feedback and a compact selector with loading feedback.
+ * [POS]: The Settings pane owns scrolling. Model rows wrap within the available pane width.
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+.qv-model-overview {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--qv-space-3);
+	margin-block-end: var(--qv-space-5);
+}
+.qv-model-overview button {
+	flex: none;
+}
+
+.qv-model-library {
+	min-inline-size: 0;
+	container-type: inline-size;
+	font-variant-numeric: tabular-nums;
+}
+
+.qv-model-library .qv-group > h3 {
+	font-size: 1rem;
+	letter-spacing: -0.015em;
+}
+
+.qv-model-library .qv-group-body {
+	min-inline-size: 0;
+}
+
+.qv-model-library .qv-row {
+	column-gap: var(--qv-space-4);
+}
+
+.qv-model-library .qv-row-copy {
+	min-inline-size: 0;
+}
+
+.qv-model-library .qv-row-controls:empty,
+:where(.qv-model-details) output:empty {
+	display: none;
+}
+
+.qv-model-title,
+.qv-model-empty {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--qv-space-2);
+}
+
+.qv-model-title strong {
+	font-size: 0.9375rem;
+	font-weight: 600;
+}
+
+.qv-model-title span {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--qv-space-1);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	color: var(--qv-accent);
+}
+
+.qv-model-title span::before {
+	content: "";
+	inline-size: 0.6rem;
+	block-size: 0.35rem;
+	border-inline-start: 2px solid currentColor;
+	border-block-end: 2px solid currentColor;
+	transform: translateY(-0.08rem) rotate(-45deg);
+}
+
+.qv-model-details {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.125rem;
+	margin-block-start: var(--qv-space-1);
+}
+
+.qv-model-details output {
+	font-weight: 500;
+	color: var(--qv-text);
+}
+
+.qv-model-details output[data-state="ready"] {
+	color: var(--qv-success);
+}
+
+.qv-model-details
+	output:is(
+		[data-state="network-failure"],
+		[data-state="insufficient-disk"],
+		[data-state="corrupt"],
+		[data-state="unavailable"]
+	) {
+	color: var(--qv-warning);
+}
+
+.qv-model-transfer {
+	display: flex;
+	align-items: center;
+	gap: var(--qv-space-2);
+	flex-wrap: wrap;
+}
+
+.qv-model-details progress {
+	inline-size: 100%;
+	flex: 1 1 7rem;
+	min-inline-size: 0;
+	accent-color: var(--qv-accent);
+}
+
+.qv-model-empty {
+	padding-block: var(--qv-space-2);
+	margin: 0;
+	color: var(--qv-muted);
+}
+
+.qv-model-filters {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 35%);
+	gap: var(--qv-space-2);
+	padding-block: var(--qv-space-3);
+	border-block-end: 1px solid var(--qv-border);
+}
+
+.qv-model-library .qv-model-filters :is(input[type="search"], select) {
+	min-inline-size: 0;
+	min-block-size: 2rem;
+	inline-size: 100%;
+	padding: var(--qv-space-1) var(--qv-space-2);
+	border: 1px solid var(--qv-control-border);
+	border-radius: var(--qv-radius);
+	background: var(--qv-bg);
+	color: var(--qv-text);
+	font: inherit;
+	font-size: 0.8125rem;
+	box-shadow: none;
+}
+
+.qv-model-filters input::placeholder {
+	color: var(--qv-muted);
+}
+
+.qv-model-picker {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	min-inline-size: 0;
+	max-inline-size: min(22rem, 45vw);
+}
+
+.qv-model-picker [role="status"],
+.qv-model-picker .qv-select {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding-inline: 0.55rem;
+}
+
+.qv-model-picker .qv-select {
+	border-color: transparent;
+	background-color: transparent;
+	box-shadow: none;
+	font-size: 0.84375rem;
+	font-weight: 560;
+	width: auto;
+}
+
+.qv-model-picker [role="status"] {
+	color: var(--qv-muted);
+	font-size: 0.8125rem;
+}
+
+.qv-model-picker .qv-select:disabled {
+	color: var(--qv-muted);
+	-webkit-text-fill-color: currentColor;
+	opacity: 1;
+}
+
+.qv-model-picker option {
+	background: var(--qv-surface);
+	color: var(--qv-text);
+}
+
+.qv-model-picker .qv-button {
+	flex: none;
+	min-inline-size: 2rem;
+	padding-inline: var(--qv-space-1);
+}
+
+.qv-model-picker .qv-button:hover {
+	color: var(--qv-text);
+}
+
+.qv-model-library :focus-visible,
+.qv-model-picker :focus-visible {
+	outline: 2px solid var(--qv-focus);
+	outline-offset: 2px;
+}
+
+@container (max-width: 27rem) {
+	.qv-model-filters {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.qv-model-library .qv-row-copy {
+		flex-basis: 100%;
+	}
+}

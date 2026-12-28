@@ -1,4 +1,4 @@
-//! [INPUT]: Scoped conversation, user text, native runtime and a per-request channel.
+//! [INPUT]: Scoped conversation, user text, selected model runtime and a per-request channel.
 //! [OUTPUT]: Streams ordered, committed chat events and accepts run-specific cancellation.
 //! [POS]: Joins storage, token budgeting and inference inside the native host, keeping the managed model resident through terminal delivery.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -39,7 +39,7 @@ pub(crate) async fn chat_send(
         return Err("Context limit".into());
     }
     let conversation = Uuid::parse_str(&conversation_id).map_err(|_| "Invalid conversation")?;
-    let retrieval = match project_id {
+    let retrieval = match project_id.filter(|_| !temporary) {
         Some(raw) if !raw.trim().is_empty() => {
             let pid = Uuid::parse_str(raw.trim()).map_err(|_| "Invalid project")?;
             let durable = app.state::<Conversations>().selected(false).clone();
@@ -78,6 +78,13 @@ pub(crate) async fn chat_send(
     let store = app.state::<Conversations>().selected(temporary).clone();
     let mut reload_for_vision = false;
     if !image_ids.is_empty()
+        && current.as_ref().is_some_and(|s| {
+            s.runtime.model_id() != app.state::<Models>().manager.manifest().model_id
+        })
+    {
+        return Err("VisionUnsupported".into());
+    }
+    if !image_ids.is_empty()
         && current
             .as_ref()
             .is_some_and(|s| !s.runtime.supports_vision() && !s.has_loaded_projector())
@@ -95,15 +102,13 @@ pub(crate) async fn chat_send(
         if let Some(mut old) = current.take() {
             old.runtime.stop().map_err(|error| error.to_string())?;
         }
-        *current =
-            Some(runtime::load(app.clone(), app.state::<Models>().manager.clone(), None).await?);
+        *current = Some(runtime::load(app.clone(), None).await?);
     } else if current
         .as_mut()
         .is_none_or(|s| matches!(s.runtime.status(), Status::Stopped | Status::Failed(_)))
     {
         drop(current.take());
-        *current =
-            Some(runtime::load(app.clone(), app.state::<Models>().manager.clone(), None).await?);
+        *current = Some(runtime::load(app.clone(), None).await?);
     }
     let session = current.as_mut().ok_or("Model unavailable")?;
     if !image_ids.is_empty() && !session.runtime.supports_vision() {
@@ -287,7 +292,7 @@ async fn start_turn(
             store,
             budget,
             attachment,
-            |db| db.start_run_on_branch(conversation, branch, &text, "gemma-4-E2B-it"),
+            |db| db.start_run_on_branch(conversation, branch, &text, runtime.model_id()),
             sink,
         )
         .map_err(|e| format!("{e:?}"))

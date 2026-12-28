@@ -122,6 +122,13 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
         "allow-memory-edit",
         "allow-memory-delete",
         "allow-memory-clear",
+        "allow-preferences-get",
+        "allow-preferences-set",
+        "allow-model-catalog",
+        "allow-model-installed",
+        "allow-model-retry",
+        "allow-model-select",
+        "allow-model-active",
         "allow-model-list",
         "allow-model-download",
         "allow-model-import",
@@ -159,7 +166,8 @@ fn narrow_capabilities_match_app_manifest_without_privileged_plugins() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    assert_eq!(perms, expected);
+    assert_eq!(perms.first(), Some(&"core:window:allow-start-dragging"));
+    assert_eq!(&perms[1..], expected);
 
     let build_rs = include_str!("../build.rs");
     for perm in expected {

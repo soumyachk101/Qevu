@@ -1,69 +1,174 @@
 /**
- * [INPUT]: MessageContent emits prose, local syntax spans and copy controls.
- * [OUTPUT]: Transcript typography and theme-aware code formatting.
- * [POS]: Scoped to assistant content and loaded by MessageContent.
+ * [INPUT]: MessageContent emits inert Markdown, highlighted tokens and code copy feedback.
+ * [OUTPUT]: Set prose rhythm and keep wide source lines inside keyboard-scrollable code blocks.
+ * [POS]: The transcript sets the reading width. This sheet loads with the Markdown renderer.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 .message-content {
-	min-width: 0;
-	margin-block: 0.25rem 1.25rem;
-	line-height: 1.55;
+	min-inline-size: 0;
+	line-height: 1.65;
 	overflow-wrap: anywhere;
 }
 
-.message-content p,
-.message-content ul,
-.message-content ol {
-	margin-block: 0.4em;
+.message-content :is(p, ul, ol, blockquote, .message-code) {
+	margin-block: 0.85em;
+}
+
+.message-content :is(h1, h2, h3, h4, h5, h6) {
+	margin-block: 1.35em 0.5em;
+	font-size: 1em;
+	font-weight: 620;
+	line-height: 1.35;
+	letter-spacing: -0.01em;
+	text-wrap: balance;
+}
+
+.message-content h1 {
+	font-size: 1.35em;
+	letter-spacing: -0.02em;
+}
+
+.message-content h2 {
+	font-size: 1.2em;
+}
+
+.message-content h3 {
+	font-size: 1.075em;
+}
+
+.message-content strong {
+	font-weight: 630;
+}
+
+.message-content :is(ul, ol) {
+	padding-inline-start: 1.55em;
+}
+
+.message-content li {
+	padding-inline-start: 0.2em;
+}
+
+.message-content li + li,
+.message-content li > :is(ul, ol, p + p) {
+	margin-block-start: 0.35em;
 }
 
 .message-content li > p {
 	margin-block: 0;
 }
 
-.message-content code {
-	font-family: ui-monospace, monospace;
+.message-content :is(ol, ul) ::marker {
+	color: var(--qv-muted);
+	font-variant-numeric: tabular-nums;
 }
 
-.message-code {
-	margin-block: 0.75rem;
+.message-content blockquote {
+	margin-inline: 0;
+	padding: 0.55rem 0.9rem;
+	border-radius: var(--qv-radius);
+	background: var(--qv-hover);
+	color: var(--qv-muted);
+}
+
+.message-content hr {
+	margin-block: 1.5em;
 	border: 0;
-	border-radius: 0.85rem;
+	border-block-start: 1px solid var(--qv-border);
+}
+
+.message-content > :first-child,
+.message-content blockquote > :first-child {
+	margin-block-start: 0;
+}
+
+.message-content > :last-child,
+.message-content :is(blockquote, li) > :last-child {
+	margin-block-end: 0;
+}
+
+.message-content code {
+	font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+	font-size: 0.89em;
+	font-variant-ligatures: none;
+}
+
+.message-content :not(pre) > code {
+	padding: 0.12em 0.32em;
+	border-radius: 0.3rem;
+	background: var(--qv-hover);
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+.message-content .message-plain {
+	white-space: pre-wrap;
+}
+
+.message-content .message-code {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	border: 1px solid var(--qv-border);
+	border-radius: var(--qv-group-radius);
 	overflow: hidden;
-	background: var(--bg-shell);
+	background: var(--qv-surface);
 }
 
 .message-code-tools {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 0.6rem;
-	padding: 0.45rem 0.85rem;
-	border-block-end: 1px solid var(--divider);
-	font-size: 0.8125rem;
-	color: var(--secondary);
+	gap: 0.4rem;
+	padding: 0.325rem 0.5rem 0.325rem 1rem;
+	border-block-end: 1px solid var(--qv-border);
+	background: color-mix(in srgb, var(--qv-text) 4%, var(--qv-surface));
+	font-size: 0.75rem;
+	line-height: 1.4;
+	color: var(--qv-muted);
+}
+
+.message-code-tools > span:first-child {
+	margin-inline-end: auto;
+	font-weight: 560;
+}
+
+.message-code-tools [role="status"]:empty {
+	display: none;
 }
 
 .message-code-tools button {
-	margin-inline-start: auto;
-	padding: 0.25rem 0.55rem;
+	padding-inline: 0.5rem;
+	font-size: inherit;
+	color: inherit;
+	background: transparent;
+	border-color: transparent;
+}
+
+.message-code-tools button:is(:hover, :focus-visible) {
+	color: var(--qv-text);
+}
+
+.message-code .code-scroll {
+	overflow-x: auto;
+	overscroll-behavior-inline: contain;
+}
+
+.message-code .code-scroll:focus-visible {
+	outline: 2px solid var(--qv-focus);
+	outline-offset: -2px;
 }
 
 .message-code pre {
 	margin: 0;
-	padding: 0.75rem;
+	padding: 0.875rem 1rem;
 	white-space: pre;
-	overflow-x: auto;
+	font: inherit;
+	line-height: 1.5;
 	tab-size: 4;
 }
 
-.message-plain {
-	white-space: pre-wrap;
-}
-
 .message-code .code-keyword {
-	color: var(--accent);
-	font-weight: 650;
+	color: var(--qv-accent);
+	font-weight: 600;
 }
 
 .message-code .code-string {
@@ -75,6 +180,6 @@
 }
 
 .message-code .code-comment {
-	color: var(--secondary);
+	color: var(--qv-muted);
 	font-style: italic;
 }

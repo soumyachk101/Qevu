@@ -1,13 +1,17 @@
 /**
- * [INPUT]: React DOM mounts App in the document root from index.html.
- * [OUTPUT]: Starts the desktop renderer and loads its shared theme.
- * [POS]: Vite entry point for the Tauri webview.
+ * [INPUT]: The root element and native desktop preferences precede the first workspace paint.
+ * [OUTPUT]: Mount App with the committed appearance or a retryable preferences error.
+ * [POS]: Vite entry point. Shared defaults load before feature styles.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import "./styles.css";
+import { readPreferences } from "./lib/ipc/preferences";
 
-const root = document.getElementById("root");
-if (!root) throw new Error("Missing renderer root");
-createRoot(root).render(<App />);
+const element = document.getElementById("root");
+if (!element) throw new Error("Missing renderer root");
+const root = createRoot(element);
+void readPreferences()
+	.catch(() => null)
+	.then((preferences) => root.render(<App initialPreferences={preferences} />));

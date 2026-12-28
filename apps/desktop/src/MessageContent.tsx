@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Chat supplies the accumulated assistant text and its streaming state.
- * [OUTPUT]: MessageContent renders local Markdown and copies code on user request.
+ * [OUTPUT]: MessageContent renders local Markdown with copy controls and keyboard-scrollable code.
  * [POS]: This renderer maps parser nodes to inert React elements inside the transcript.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -92,9 +92,16 @@ const CodeBlock = memo(function CodeBlock({
 				</button>
 				<span role="status">{feedback?.code === code && feedback.message}</span>
 			</div>
-			<pre>
-				<code>{content}</code>
-			</pre>
+			<section
+				className="code-scroll"
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: Arrow keys scroll wide code samples.
+				tabIndex={0}
+				aria-label={language ? `${language} code` : "Code block"}
+			>
+				<pre>
+					<code>{content}</code>
+				</pre>
+			</section>
 		</div>
 	);
 });

@@ -1,5 +1,5 @@
 //! [INPUT]: Provisioned GGUF for offline import or explicit access to the pinned HTTPS source.
-//! [OUTPUT]: Native evidence for interrupted downloads, reuse after restart, and leased inference.
+//! [OUTPUT]: Native evidence for interrupted downloads, startup, leased inference and catalog switches.
 //! [POS]: Opt-in integration tests for the production manager and private server.
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -10,7 +10,7 @@ use qevu_models::{
     ApprovedFile, ArtifactId, Cancellation, DownloadGrant, Error, ModelManager, Phase, Status,
 };
 use serde::Deserialize;
-use std::{fs::File, path::PathBuf};
+use std::{fs::File, path::PathBuf, sync::Arc};
 use tempfile::tempdir;
 
 const TEXT: ArtifactId = ArtifactId::Text;
@@ -37,15 +37,60 @@ async fn offline_import_and_generation() -> TestResult {
         |_| {},
     )?;
     drop(manager);
-    let manager = ModelManager::open(&root)?;
-    let lease = manager.lease(TEXT)?;
-    assert_eq!(manager.remove(TEXT), Err(Error::Busy));
-    let resources = Resources::new(
+    let manager = Arc::new(ModelManager::open(&root)?);
+    let resources = Resources::installed(
         inputs.server.parent().ok_or("missing runtime directory")?,
-        lease.path(),
+        manager.clone(),
+        &manager.manifest().model_id,
     )?;
     let mut runtime = Runtime::new(resources);
     runtime.start(Profile::Text4096(Backend::Cpu)).await?;
+    assert_eq!(manager.remove(TEXT), Err(Error::Busy));
+    assert_visible_reply(&mut runtime).await?;
+    runtime.stop()?;
+    manager.remove(TEXT)?;
+    assert_eq!(manager.status(TEXT)?, Status::Missing);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the pinned Qwen and Phi files in QEVU_OPTIONAL_GGUF_DIR, no network"]
+async fn offline_optional_model_switch() -> TestResult {
+    let inputs: Inputs =
+        serde_json::from_reader(File::open(std::env::var("QEVU_INFERENCE_INPUTS")?)?)?;
+    let source = PathBuf::from(std::env::var("QEVU_OPTIONAL_GGUF_DIR")?).canonicalize()?;
+    let dir = tempdir()?;
+    let manager = Arc::new(ModelManager::open(&dir.path().canonicalize()?)?);
+    let qwen = "Qwen/Qwen2.5-1.5B-Instruct-GGUF";
+    let phi = "microsoft/Phi-3-mini-4k-instruct-gguf";
+    for id in [qwen, phi] {
+        let file = source.join(&manager.model(id)?.text().name);
+        manager.import_model(
+            id,
+            ApprovedFile::open(&file)?,
+            &Cancellation::default(),
+            |_| {},
+        )?;
+    }
+    let resources = Resources::installed(
+        inputs.server.parent().ok_or("missing runtime directory")?,
+        manager.clone(),
+        qwen,
+    )?;
+    let mut runtime = Runtime::new(resources);
+    runtime.start(Profile::Text4096(Backend::Cpu)).await?;
+    assert_visible_reply(&mut runtime).await?;
+    runtime.switch_model(phi).await?;
+    assert_eq!(runtime.model_id(), phi);
+    manager.remove_model(qwen)?;
+    assert_eq!(manager.remove_model(phi), Err(Error::Busy));
+    assert_visible_reply(&mut runtime).await?;
+    runtime.stop()?;
+    manager.remove_model(phi)?;
+    Ok(())
+}
+
+async fn assert_visible_reply(runtime: &mut Runtime) -> TestResult {
     let mut generation = runtime.generate(ChatRequest {
         messages: vec![Message {
             role: Role::User,
@@ -69,10 +114,6 @@ async fn offline_import_and_generation() -> TestResult {
             EventKind::Terminal(_) => return Err("inference stopped early".into()),
         }
     }
-    runtime.stop()?;
-    drop(lease);
-    manager.remove(TEXT)?;
-    assert_eq!(manager.status(TEXT)?, Status::Missing);
     Ok(())
 }
 

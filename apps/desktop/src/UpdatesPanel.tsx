@@ -1,7 +1,7 @@
 /**
- * [INPUT]: Host version string, optional shared updater state, and auto-detect/restart callbacks.
- * [OUTPUT]: Clean Settings updater UI with auto-detect preference and single-click Update & Restart button.
- * [POS]: Mounted in SettingsPage -> Updates & restart; keeps downloads SHA-256 verified before install.
+ * [INPUT]: App supplies host version and shared update operations. Standalone callers use the update adapter.
+ * [OUTPUT]: Release check status, package details, installation and restart controls.
+ * [POS]: SettingsPage owns routing. General owns the launch check preference.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { useState } from "react";
@@ -12,6 +12,7 @@ import {
 	type UpdateCheckResult,
 	type UpdateInstallResult,
 } from "./lib/ipc/updates";
+import { Button, SettingsGroup, SettingsRow } from "./ui/primitives";
 
 export function UpdatesPanel({
 	currentVersion,
@@ -22,14 +23,12 @@ export function UpdatesPanel({
 	restarting: controlledRestarting,
 	notice: controlledNotice,
 	error: controlledError,
-	autoCheck = true,
-	onToggleAutoCheck,
 	onCheckUpdates,
 	onUpdateAndRestart,
 	onRestart,
 	onUpdateFound,
 }: {
-	currentVersion: string;
+	currentVersion?: string;
 	checkResult?: UpdateCheckResult | null;
 	installResult?: UpdateInstallResult | null;
 	checking?: boolean;
@@ -37,8 +36,6 @@ export function UpdatesPanel({
 	restarting?: boolean;
 	notice?: string;
 	error?: string;
-	autoCheck?: boolean;
-	onToggleAutoCheck?: (enabled: boolean) => void;
 	onCheckUpdates?: () => Promise<void> | void;
 	onUpdateAndRestart?: () => Promise<void> | void;
 	onRestart?: () => Promise<void> | void;
@@ -165,59 +162,39 @@ export function UpdatesPanel({
 
 	return (
 		<section className="updates-panel" aria-label="App updates and restart">
-			<div className="updates-status-row">
-				<div className="updates-version-block">
-					<div className="updates-version-heading">
-						<h4>Qevu v{currentVersion}</h4>
-						<span
-							className={
-								checkResult?.updateAvailable
-									? "updates-status-pill is-available"
-									: "updates-status-pill"
-							}
-						>
-							{checking
-								? "Checking…"
-								: checkResult?.updateAvailable
-									? `v${checkResult.latestVersion} ready`
-									: "Up to date"}
-						</span>
-					</div>
-					<p>
-						Verified releases from <code>github.com/soumyachk101/Qevu</code>
-					</p>
-				</div>
-				<div className="updates-primary-actions">
-					<button
-						type="button"
-						disabled={busy}
-						onClick={() => void handleCheck()}
-					>
-						{checking ? "Checking…" : "Check now"}
-					</button>
-					<button
-						type="button"
-						disabled={busy}
-						onClick={() => void handleRestart()}
-					>
-						{restarting ? "Restarting…" : "Restart"}
-					</button>
-				</div>
-			</div>
-
-			{onToggleAutoCheck && (
-				<label className="updates-auto-toggle">
-					<input
-						type="checkbox"
-						checked={autoCheck}
-						onChange={(event) => onToggleAutoCheck(event.target.checked)}
-					/>
-					<span>
-						Automatically detect new updates on launch (shows an Update button
-						in chat when ready)
+			<SettingsGroup title="Software updates">
+				<SettingsRow
+					label={
+						currentVersion
+							? `Installed version ${currentVersion}`
+							: "Release check"
+					}
+					description="Check GitHub for releases for this device."
+				>
+					<span role="status">
+						{checking
+							? "Checking…"
+							: checkResult?.updateAvailable
+								? `v${checkResult.latestVersion} available`
+								: !checkResult
+									? "Not checked"
+									: checkResult.tag
+										? "Up to date"
+										: "No published releases"}
 					</span>
-				</label>
-			)}
+					<Button disabled={busy} onClick={() => void handleCheck()}>
+						{checking ? "Checking…" : "Check now"}
+					</Button>
+				</SettingsRow>
+				<SettingsRow
+					label="Restart app"
+					description="Finish any active conversations before restarting."
+				>
+					<Button disabled={busy} onClick={() => void handleRestart()}>
+						{restarting ? "Restarting…" : "Restart"}
+					</Button>
+				</SettingsRow>
+			</SettingsGroup>
 
 			{notice && (
 				<p className="updates-notice" role="status">
@@ -240,9 +217,8 @@ export function UpdatesPanel({
 							<h4>{checkResult.title}</h4>
 						</div>
 						{checkResult.asset && !installResult?.requiresRestart && (
-							<button
-								type="button"
-								className="btn-primary"
+							<Button
+								variant="primary"
 								disabled={busy}
 								onClick={() => void handleUpdateAndRestart()}
 							>
@@ -251,7 +227,7 @@ export function UpdatesPanel({
 									: updating
 										? "Updating…"
 										: "Update & Restart"}
-							</button>
+							</Button>
 						)}
 					</div>
 					{checkResult.notes && (
@@ -259,8 +235,8 @@ export function UpdatesPanel({
 					)}
 					{checkResult.asset ? (
 						<p className="updates-asset-meta">
-							Verified package: <code>{checkResult.asset.name}</code> (
-							{(checkResult.asset.bytes / (1024 * 1024)).toFixed(1)} MB ·
+							<code>{checkResult.asset.name}</code> (
+							{(checkResult.asset.bytes / (1024 * 1024)).toFixed(1)} MiB ·
 							SHA-256 <code>{checkResult.asset.sha256.slice(0, 12)}…</code>)
 						</p>
 					) : (

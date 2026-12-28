@@ -8,7 +8,11 @@ Qevu also includes opt-in SQLite + FTS5 personal memory with rolling compaction,
 
 ## Install a model
 
-Open **Local models** and choose **Download** for the text model. The native confirmation shows the filename and exact download size. To use an existing GGUF offline, choose **Import GGUF**. Qevu verifies the pinned SHA-256 before installation. After an interrupted transfer, choose **Resume download**. The optional projector has its own installation controls.
+Open **Settings → Local models**. Choose **Install** for one model and approve the filename and download size in the native dialog. Choose **Import GGUF** to use the matching file offline. Qevu checks its size and SHA-256 before installation. Choose **Resume** after an interrupted download.
+
+Gemma 4 E2B is the default. Its optional image projector downloads separately. The catalog also includes two experimental text models, Qwen2.5 1.5B Instruct (1.12 GB) and Microsoft Phi-3 Mini 4K Instruct (2.39 GB). Their file pins are in `runtime/models.json`. Both require real-device qualification. Phi’s template cannot include project sources or saved memory.
+
+Choose **Select** beside an installed model or use the chat toolbar. Qevu keeps the selection on this device. Switching models requires an idle chat. To remove a model in use, switch models or wait for the runtime to unload, then refresh the library.
 
 ## Set up a development machine
 
